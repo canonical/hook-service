@@ -17,6 +17,7 @@ type Monitor struct {
 	dependencyAvailability *prometheus.GaugeVec
 	kafkaOAuthTokenRefresh *prometheus.CounterVec
 	kafkaOAuthTokenExpiry  prometheus.Gauge
+	permissionEvents       *prometheus.CounterVec
 
 	logger logging.LoggerInterface
 }
@@ -76,6 +77,26 @@ func (m *Monitor) SetKafkaOAuthTokenExpiry(seconds float64) error {
 	}
 
 	m.kafkaOAuthTokenExpiry.Set(seconds)
+
+	return nil
+}
+
+// IncPermissionEvents increments the permission_events_total counter by n envelopes
+// for the given result and stage labels.
+func (m *Monitor) IncPermissionEvents(result, stage string, n int) error {
+	if m.permissionEvents == nil {
+		return fmt.Errorf("metric not instantiated")
+	}
+	if n <= 0 {
+		return nil
+	}
+
+	counter, err := m.permissionEvents.GetMetricWithLabelValues(result, stage)
+	if err != nil {
+		return fmt.Errorf("failed to get permission events metric: %v", err)
+	}
+
+	counter.Add(float64(n))
 
 	return nil
 }
@@ -170,6 +191,17 @@ func (m *Monitor) registerCounters() {
 	)
 
 	counters = append(counters, m.kafkaOAuthTokenRefresh)
+
+	m.permissionEvents = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Name:        "permission_events_total",
+			Help:        "Total number of permission update envelopes processed by result and stage",
+			ConstLabels: labels,
+		},
+		[]string{"result", "stage"},
+	)
+
+	counters = append(counters, m.permissionEvents)
 
 	for _, counter := range counters {
 		err := prometheus.Register(counter)

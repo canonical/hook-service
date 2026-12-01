@@ -5,6 +5,7 @@ package kafka
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 
 	kafkago "github.com/segmentio/kafka-go"
@@ -31,9 +32,9 @@ const DefaultOAuthAudience = "kafka"
 // own environment schema onto this struct, which keeps this package independent of how
 // the application sources configuration.
 //
-// Brokers is expected to contain only usable addresses and AuthType to be already
+// Brokers must contain at least one usable address and AuthType must be already
 // normalized: parsing operator input is the configuration layer's responsibility, and
-// an empty Brokers is the single signal that selects the no-op publisher.
+// mode selection (including noop) is handled by internal/permissions.NewPublisher.
 //
 // ServiceName and Topic are both required and must agree. This package holds no
 // deployment-specific default for either, because substituting one would silently
@@ -58,17 +59,18 @@ type Config struct {
 	TLSInsecureSkipVerify bool
 }
 
-// NewPublisher returns the publisher implied by cfg: a PermissionPublisher when brokers
-// are configured, a NoopPublisher otherwise. The returned publisher owns every resource
-// it creates, including the transport, and releases them on Close.
+// NewPublisher returns a Kafka PermissionPublisher built from cfg. Brokers must be
+// non-empty; mode selection (including noop) is handled by internal/permissions.NewPublisher.
+// The returned publisher owns every resource it creates, including the transport, and
+// releases them on Close.
 func NewPublisher(
 	cfg *Config,
 	tracer tracing.TracingInterface,
 	monitor monitoring.MonitorInterface,
 	logger logging.LoggerInterface,
 ) (PermissionPublisherInterface, error) {
-	if len(cfg.Brokers) == 0 {
-		return NewNoopPublisher(tracer, monitor, logger), nil
+	if cfg == nil || len(cfg.Brokers) == 0 {
+		return nil, errors.New("invalid kafka config: brokers are required")
 	}
 
 	transport, err := newTransport(cfg, tracer, monitor, logger)

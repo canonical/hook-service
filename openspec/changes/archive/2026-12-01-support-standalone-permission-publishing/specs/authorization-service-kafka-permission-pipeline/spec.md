@@ -8,7 +8,7 @@ The system SHALL provide a Kafka producer in `internal/kafka/` exposed behind th
 - **THEN** a Kafka publisher instance is initialized with asynchronous writer connections (`Async=true`, `MaxAttempts=10`), tracing, and Prometheus metrics using plain TCP transport
 - **THEN** the publisher gracefully flushes pending batches and closes connections on application shutdown (`SIGTERM`/`SIGINT`)
 
-#### Scenario: Publisher initialization without brokers
+#### Scenario: Publisher initialization in noop mode
 - **WHEN** `hook-service` starts with `PERMISSIONS_PUBLISHING_MODE` unset or set to `noop`
 - **THEN** a noop publisher is provided and service startup proceeds normally without requiring `KAFKA_BROKERS`
 

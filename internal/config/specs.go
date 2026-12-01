@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // Kafka authentication types and configuration defaults.
@@ -100,8 +102,10 @@ type EnvSpec struct {
 	MaxReplicaLagMs           int64         `envconfig:"max_replica_lag_ms" default:"1000"`
 	ReplicaPoolSizeMultiplier float64       `envconfig:"replica_pool_size_multiplier" default:"1.0"`
 	StreamTimeout             time.Duration `envconfig:"stream_timeout" default:"30s"`
-	KafkaBrokers              []string      `envconfig:"kafka_brokers" default:""`
 
+	PermissionsPublishingMode string `envconfig:"permissions_publishing_mode" default:"noop"`
+
+	KafkaBrokers               []string `envconfig:"kafka_brokers" default:""`
 	KafkaAuthType              string   `envconfig:"kafka_auth_type" default:"none"`
 	KafkaOAuthTokenURL         string   `envconfig:"kafka_oauth_token_url" default:""`
 	KafkaOAuthClientID         string   `envconfig:"kafka_oauth_client_id" default:""`
@@ -112,6 +116,18 @@ type EnvSpec struct {
 	KafkaTLSEnabled            bool     `envconfig:"kafka_tls_enabled" default:"false"`
 	KafkaTLSCAFile             string   `envconfig:"kafka_tls_ca_file" default:""`
 	KafkaTLSInsecureSkipVerify bool     `envconfig:"kafka_tls_insecure_skip_verify" default:"false"`
+
+	AuthorizationServiceGRPCAddress string        `envconfig:"authorization_service_grpc_address" default:""`
+	AuthorizationServiceGRPCTimeout time.Duration `envconfig:"authorization_service_grpc_timeout" default:"5s"`
+	AuthorizationServiceGRPCWorkers int           `envconfig:"authorization_service_grpc_workers" default:"5"`
+	AuthorizationServiceTLSEnabled  bool          `envconfig:"authorization_service_tls_enabled" default:"false"`
+	AuthorizationServiceTLSCAFile   string        `envconfig:"authorization_service_tls_ca_file" default:""`
+
+	ServiceTokenURL     string `envconfig:"service_token_url" default:""`
+	ServiceClientID     string `envconfig:"service_client_id" default:""`
+	ServiceClientSecret string `envconfig:"service_client_secret" default:""`
+	ServiceTokenScopes  string `envconfig:"service_token_scopes" default:""`
+	ServiceTokenCAFile  string `envconfig:"service_token_ca_file" default:""`
 
 	FederatedServiceName string `envconfig:"federated_service_name" default:"hook-service"`
 
@@ -154,6 +170,7 @@ func (e *EnvSpec) displayCopy() envSpecDisplay {
 	clone.OpenfgaApiToken = redactSecret(e.OpenfgaApiToken)
 	clone.SalesforceConsumerSecret = redactSecret(e.SalesforceConsumerSecret)
 	clone.KafkaOAuthClientSecret = redactSecret(e.KafkaOAuthClientSecret)
+	clone.ServiceClientSecret = redactSecret(e.ServiceClientSecret)
 	clone.DSN = redactDSN(e.DSN)
 	clone.ReplicaDSN = redactDSN(e.ReplicaDSN)
 	return clone
@@ -183,15 +200,50 @@ const DefaultFederatedServiceName = "hook-service"
 // MaxTopicNameLength is the maximum length Kafka permits for a topic name.
 const MaxTopicNameLength = 249
 
-// DeploymentMode names the behaviour selected at startup. It is derived solely from
-// whether message broker addresses are configured.
-type DeploymentMode string
-
-// Deployment modes reported to operators.
+// Standalone gRPC publishing defaults and validation bounds.
 const (
-	ModePlatform   DeploymentMode = "platform"
-	ModeStandalone DeploymentMode = "standalone"
+	DefaultAuthorizationServiceGRPCTimeout = 5 * time.Second
+	DefaultAuthorizationServiceGRPCWorkers = 5
+	MaxAuthorizationServiceGRPCTimeout     = 5 * time.Minute
+	MaxAuthorizationServiceGRPCWorkers     = 64
 )
+
+// PublishingMode names the permission publishing behaviour selected at startup.
+type PublishingMode string
+
+// Permission publishing modes reported to operators.
+const (
+	PublishingModeNoop       PublishingMode = "noop"
+	PublishingModePlatform   PublishingMode = "platform"
+	PublishingModeStandalone PublishingMode = "standalone"
+)
+
+// ParsePublishingMode normalizes and validates a PERMISSIONS_PUBLISHING_MODE value.
+// Empty or whitespace-only values default to PublishingModeNoop.
+func ParsePublishingMode(raw string) (PublishingMode, error) {
+	trimmed := strings.ToLower(strings.TrimSpace(raw))
+	if trimmed == "" {
+		return PublishingModeNoop, nil
+	}
+	switch PublishingMode(trimmed) {
+	case PublishingModeNoop:
+		return PublishingModeNoop, nil
+	case PublishingModePlatform:
+		return PublishingModePlatform, nil
+	case PublishingModeStandalone:
+		return PublishingModeStandalone, nil
+	default:
+		return "", fmt.Errorf("unsupported permissions publishing mode %q: must be one of %q, %q, or %q",
+			trimmed, PublishingModeNoop, PublishingModePlatform, PublishingModeStandalone)
+	}
+}
+
+// ParseScopes splits a comma- or whitespace-separated OAuth2 scope string into a clean slice.
+func ParseScopes(raw string) []string {
+	return strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || unicode.IsSpace(r)
+	})
+}
 
 // PermissionsTopic returns the topic a federated service publishes permission updates to.
 func PermissionsTopic(federatedServiceName string) string {
@@ -199,8 +251,6 @@ func PermissionsTopic(federatedServiceName string) string {
 }
 
 // KafkaBrokerList returns the configured broker addresses with blank entries removed.
-// Both DeploymentMode and the publisher selection derive from this single list, so the
-// mode reported to operators cannot diverge from the publisher actually in use.
 func (e *EnvSpec) KafkaBrokerList() []string {
 	brokers := make([]string, 0, len(e.KafkaBrokers))
 	for _, b := range e.KafkaBrokers {
@@ -211,26 +261,16 @@ func (e *EnvSpec) KafkaBrokerList() []string {
 	return brokers
 }
 
-// DeploymentMode reports the mode implied by the configuration. It is derived solely
-// from whether usable broker addresses are configured, never from the federated
-// service name.
-func (e *EnvSpec) DeploymentMode() DeploymentMode {
-	if len(e.KafkaBrokerList()) == 0 {
-		return ModeStandalone
-	}
-	return ModePlatform
+// PublishingMode returns the normalized permission publishing mode configured on EnvSpec.
+func (e *EnvSpec) PublishingMode() (PublishingMode, error) {
+	return ParsePublishingMode(e.PermissionsPublishingMode)
 }
 
 // Validate checks the configuration for errors that must prevent startup.
 //
-// The federated service name is validated regardless of mode: an invalid name is a
-// configuration error whether or not the running mode consumes it, and deferring the
-// check to platform mode would surface it when brokers are first configured rather
-// than when the mistake is made.
-//
-// Kafka security is validated only in platform mode, where a broker connection is
-// actually attempted. In standalone mode an incomplete security block is inert and is
-// reported through Warnings instead.
+// The federated service name and publishing mode are always validated.
+// Mode-specific transport and authentication settings are validated only for the
+// active mode; inactive transport settings are reported through Warnings instead.
 func Validate(specs *EnvSpec) error {
 	if specs == nil {
 		return nil
@@ -240,15 +280,80 @@ func Validate(specs *EnvSpec) error {
 		return fmt.Errorf("invalid federated service configuration: %w", err)
 	}
 
-	if specs.DeploymentMode() == ModeStandalone {
-		return nil
+	mode, err := specs.PublishingMode()
+	if err != nil {
+		return fmt.Errorf("invalid permissions publishing mode: %w", err)
 	}
 
-	if err := ValidateKafkaBrokers(specs.KafkaBrokerList()); err != nil {
-		return fmt.Errorf("invalid kafka configuration: %w", err)
+	switch mode {
+	case PublishingModeNoop:
+		return nil
+	case PublishingModePlatform:
+		brokers := specs.KafkaBrokerList()
+		if len(brokers) == 0 {
+			return fmt.Errorf("invalid kafka configuration: KAFKA_BROKERS must be configured when PERMISSIONS_PUBLISHING_MODE=%s", PublishingModePlatform)
+		}
+		if err := ValidateKafkaBrokers(brokers); err != nil {
+			return fmt.Errorf("invalid kafka configuration: %w", err)
+		}
+		if err := ValidateKafkaSecurity(specs); err != nil {
+			return fmt.Errorf("invalid kafka security configuration: %w", err)
+		}
+		return nil
+	case PublishingModeStandalone:
+		return validateStandaloneConfig(specs)
+	default:
+		return fmt.Errorf("invalid permissions publishing mode: %q", mode)
 	}
-	if err := ValidateKafkaSecurity(specs); err != nil {
-		return fmt.Errorf("invalid kafka security configuration: %w", err)
+}
+
+// validateStandaloneConfig validates gRPC and OAuth2 client-credentials settings for standalone mode.
+func validateStandaloneConfig(specs *EnvSpec) error {
+	addr := strings.TrimSpace(specs.AuthorizationServiceGRPCAddress)
+	if addr == "" {
+		return errors.New("invalid standalone permissions configuration: AUTHORIZATION_SERVICE_GRPC_ADDRESS is required")
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil || host == "" || port == "" {
+		return fmt.Errorf("invalid standalone permissions configuration: invalid AUTHORIZATION_SERVICE_GRPC_ADDRESS %q: must be host:port", specs.AuthorizationServiceGRPCAddress)
+	}
+	portNum, err := strconv.ParseUint(port, 10, 16)
+	if err != nil || portNum == 0 {
+		return fmt.Errorf("invalid standalone permissions configuration: invalid AUTHORIZATION_SERVICE_GRPC_ADDRESS %q: port must be a number between 1 and 65535", specs.AuthorizationServiceGRPCAddress)
+	}
+
+	tokenURL := strings.TrimSpace(specs.ServiceTokenURL)
+	if tokenURL == "" {
+		return errors.New("invalid standalone permissions configuration: SERVICE_TOKEN_URL is required")
+	}
+	parsedURL, err := url.Parse(tokenURL)
+	if err != nil {
+		return errors.New("invalid standalone permissions configuration: invalid SERVICE_TOKEN_URL: must be a valid http or https URL")
+	}
+	if parsedURL.User != nil {
+		return errors.New("invalid standalone permissions configuration: invalid SERVICE_TOKEN_URL: must not contain userinfo")
+	}
+	if (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") || parsedURL.Hostname() == "" {
+		return errors.New("invalid standalone permissions configuration: invalid SERVICE_TOKEN_URL: must be a valid http or https URL")
+	}
+
+	if strings.TrimSpace(specs.ServiceClientID) == "" {
+		return errors.New("invalid standalone permissions configuration: SERVICE_CLIENT_ID is required")
+	}
+	if strings.TrimSpace(specs.ServiceClientSecret) == "" {
+		return errors.New("invalid standalone permissions configuration: SERVICE_CLIENT_SECRET is required")
+	}
+	if specs.AuthorizationServiceGRPCTimeout <= 0 {
+		return fmt.Errorf("invalid standalone permissions configuration: AUTHORIZATION_SERVICE_GRPC_TIMEOUT must be positive, got %s", specs.AuthorizationServiceGRPCTimeout)
+	}
+	if specs.AuthorizationServiceGRPCTimeout > MaxAuthorizationServiceGRPCTimeout {
+		return fmt.Errorf("invalid standalone permissions configuration: AUTHORIZATION_SERVICE_GRPC_TIMEOUT must not exceed %s, got %s", MaxAuthorizationServiceGRPCTimeout, specs.AuthorizationServiceGRPCTimeout)
+	}
+	if specs.AuthorizationServiceGRPCWorkers <= 0 {
+		return fmt.Errorf("invalid standalone permissions configuration: AUTHORIZATION_SERVICE_GRPC_WORKERS must be positive, got %d", specs.AuthorizationServiceGRPCWorkers)
+	}
+	if specs.AuthorizationServiceGRPCWorkers > MaxAuthorizationServiceGRPCWorkers {
+		return fmt.Errorf("invalid standalone permissions configuration: AUTHORIZATION_SERVICE_GRPC_WORKERS must not exceed %d, got %d", MaxAuthorizationServiceGRPCWorkers, specs.AuthorizationServiceGRPCWorkers)
 	}
 	return nil
 }
@@ -303,6 +408,27 @@ func NormalizeKafkaAuthType(raw string) string {
 		return KafkaAuthTypeNone
 	}
 	return trimmed
+}
+
+// hasKafkaSettings reports whether any Kafka broker, authentication, or TLS setting
+// deviates from its default.
+func (e *EnvSpec) hasKafkaSettings() bool {
+	return len(e.KafkaBrokerList()) > 0 || e.hasKafkaSecuritySettings()
+}
+
+// hasStandaloneSettings reports whether any standalone gRPC or service OAuth2 setting
+// deviates from its default.
+func (e *EnvSpec) hasStandaloneSettings() bool {
+	return strings.TrimSpace(e.AuthorizationServiceGRPCAddress) != "" ||
+		e.AuthorizationServiceTLSEnabled ||
+		strings.TrimSpace(e.AuthorizationServiceTLSCAFile) != "" ||
+		strings.TrimSpace(e.ServiceTokenURL) != "" ||
+		strings.TrimSpace(e.ServiceClientID) != "" ||
+		strings.TrimSpace(e.ServiceClientSecret) != "" ||
+		strings.TrimSpace(e.ServiceTokenScopes) != "" ||
+		strings.TrimSpace(e.ServiceTokenCAFile) != "" ||
+		(e.AuthorizationServiceGRPCTimeout != 0 && e.AuthorizationServiceGRPCTimeout != DefaultAuthorizationServiceGRPCTimeout) ||
+		(e.AuthorizationServiceGRPCWorkers != 0 && e.AuthorizationServiceGRPCWorkers != DefaultAuthorizationServiceGRPCWorkers)
 }
 
 // hasKafkaSecuritySettings reports whether any Kafka authentication or TLS setting

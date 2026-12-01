@@ -17,21 +17,26 @@ import (
 	"github.com/canonical/hook-service/pkg/authentication"
 )
 
-func TestNewRouterReportsDeploymentMode(t *testing.T) {
+func TestNewRouterReportsPublishingMode(t *testing.T) {
 	tests := []struct {
 		name                 string
 		federatedServiceName string
-		deploymentMode       config.DeploymentMode
+		publishingMode       config.PublishingMode
 	}{
 		{
-			name:                 "standalone mode under the default federated service name",
+			name:                 "noop mode under default federated service name",
 			federatedServiceName: config.DefaultFederatedServiceName,
-			deploymentMode:       config.ModeStandalone,
+			publishingMode:       config.PublishingModeNoop,
 		},
 		{
 			name:                 "platform mode under a non-default federated service name",
 			federatedServiceName: "portal",
-			deploymentMode:       config.ModePlatform,
+			publishingMode:       config.PublishingModePlatform,
+		},
+		{
+			name:                 "standalone mode under default federated service name",
+			federatedServiceName: config.DefaultFederatedServiceName,
+			publishingMode:       config.PublishingModeStandalone,
 		},
 	}
 
@@ -51,7 +56,7 @@ func TestNewRouterReportsDeploymentMode(t *testing.T) {
 				tenants.NewNoopValidator(),
 				authentication.NewNoopVerifier(),
 				nil, // publisher
-				tt.deploymentMode,
+				tt.publishingMode,
 				tracer,
 				monitor,
 				logger,
@@ -70,7 +75,7 @@ func TestNewRouterReportsDeploymentMode(t *testing.T) {
 
 			var body struct {
 				Status string                `json:"status"`
-				Mode   config.DeploymentMode `json:"mode"`
+				Mode   config.PublishingMode `json:"mode"`
 			}
 			if err := json.NewDecoder(res.Body).Decode(&body); err != nil {
 				t.Fatalf("failed to decode status response: %v", err)
@@ -78,8 +83,8 @@ func TestNewRouterReportsDeploymentMode(t *testing.T) {
 			if body.Status != "ok" {
 				t.Errorf("expected status %q, got %q", "ok", body.Status)
 			}
-			if body.Mode != tt.deploymentMode {
-				t.Errorf("expected mode %q, got %q", tt.deploymentMode, body.Mode)
+			if body.Mode != tt.publishingMode {
+				t.Errorf("expected mode %q, got %q", tt.publishingMode, body.Mode)
 			}
 		})
 	}

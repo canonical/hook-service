@@ -15,7 +15,7 @@ The system SHALL validate Kafka authentication and encryption environment variab
 - **WHEN** `PERMISSIONS_PUBLISHING_MODE=platform` and `KAFKA_AUTH_TYPE` is unset or set to `none`
 - **THEN** startup validation succeeds and the publisher operates with unauthenticated transport
 
-#### Scenario: Standalone mode without brokers configured
+#### Scenario: Kafka validation bypassed in noop and standalone modes
 - **WHEN** `hook-service` starts in `noop` mode or in `standalone` (gRPC) mode
 - **THEN** Kafka security validation is bypassed and startup proceeds according to the active mode
 - **THEN** startup succeeds even when `KAFKA_AUTH_TYPE=oauthbearer` is set without credentials, or an unsupported Kafka authentication type is set
@@ -31,7 +31,7 @@ The system SHALL validate Kafka authentication and encryption environment variab
 ### Requirement: Startup advisories for Kafka settings that will be ignored
 The system SHALL report, at startup and without blocking it, Kafka authentication and TLS settings that the active mode will not act on or that weaken transport protection.
 
-#### Scenario: Security settings configured without brokers
+#### Scenario: Kafka security settings configured in noop or standalone mode
 - **WHEN** `hook-service` starts in `noop` or `standalone` (gRPC) mode with any Kafka broker, authentication, or TLS setting configured away from its default
 - **THEN** exactly one advisory covers them collectively, recording that Kafka settings are configured but ignored in the active mode
 - **THEN** the per-setting Kafka TLS diagnostics are not reported, because no broker connection is attempted

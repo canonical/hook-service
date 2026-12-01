@@ -16,7 +16,7 @@ Non-goals:
 Key decisions:
 - **Explicit three-way mode (`PERMISSIONS_PUBLISHING_MODE`)**: Uses `noop` (default), `platform`, and `standalone` to align with `tenant-service` and `authorization-service`. Alternative rejected: deriving mode from `KAFKA_BROKERS` and `AUTHORIZATION_SERVICE_GRPC_ADDRESS` presence, which creates ambiguous dual-configured states.
 - **Dedicated `SERVICE_*` OAuth2 credentials**: Uses `SERVICE_TOKEN_URL`, `SERVICE_CLIENT_ID`, `SERVICE_CLIENT_SECRET`, `SERVICE_TOKEN_SCOPES`, and `SERVICE_TOKEN_CA_FILE` alongside `AUTHORIZATION_SERVICE_*` gRPC settings, matching `tenant-service` and `sso-service` while leaving `KAFKA_OAUTH_*` untouched. Alternative rejected: overloading `KAFKA_OAUTH_*`, which couples Kafka-specific audience settings to gRPC ingestion.
-- **Bounded async worker pool with single shared queue**: Non-blocking enqueue onto a bounded channel (1024 envelopes) drained by configurable workers (default 5) with a bounded 10s shutdown drain. Alternative rejected: synchronous RPCs on the request path (adds latency and failure coupling) or per-object sharded queues (unnecessary complexity; cross-envelope ordering is an accepted non-guarantee).
+- **Bounded async worker pool with single shared queue**: Non-blocking enqueue onto a bounded channel (1024 envelopes) drained by configurable workers (default 5) with a bounded 10s shutdown close budget (8s graceful drain + 2s post-cancel worker-exit wait). Alternative rejected: synchronous RPCs on the request path (adds latency and failure coupling) or per-object sharded queues (unnecessary complexity; cross-envelope ordering is an accepted non-guarantee).
 - **Custom CA support ahead of `tenant-service`**: `AUTHORIZATION_SERVICE_TLS_CA_FILE` and `SERVICE_TOKEN_CA_FILE` load isolated `x509.CertPool` truststores with TLS 1.2 minimum, matching `hook-service`'s existing Kafka TLS/OAuth CA conventions.
 
 Breaking changes: None introduced by this capability itself (mode migration breaking changes are documented in `platform-deployment-mode`).
@@ -64,7 +64,7 @@ In `standalone` mode, the system SHALL asynchronously dispatch `PermissionUpdate
 
 #### Scenario: Pending gRPC permission updates are flushed on shutdown
 - **WHEN** the publisher is closed during service shutdown (`SIGTERM`/`SIGINT`) in `standalone` mode
-- **THEN** the system stops accepting new envelopes, drains queued envelopes across workers up to a bounded 10-second deadline, cancels remaining in-flight RPCs and token requests after the deadline, waits boundedly for workers to exit, records any un-drained envelopes as delivery errors, and closes the underlying gRPC connection
+- **THEN** the system stops accepting new envelopes, closes within a bounded 10-second total budget by draining queued envelopes across workers for up to 8 seconds, cancels remaining in-flight RPCs and token requests if the graceful drain window expires, waits up to 2 seconds for workers to exit, records any un-drained envelopes as delivery errors, and closes the underlying gRPC connection
 - **THEN** closing an already closed publisher completes without error
 
 ### Requirement: Standalone gRPC TLS and custom CA configuration
@@ -110,7 +110,7 @@ The system SHALL emit Prometheus counters (`permission_events_total` labeled by 
 
 #### Scenario: Delivery outcome increments permission event counter
 - **WHEN** a background worker finishes dispatching an envelope over gRPC
-- **THEN** the system increments `permission_events_total{result="success", stage="delivery"}` by 1 on success or `permission_events_total{result="error", stage="delivery"}` by 1 on failure
+- **THEN** the system increments `permission_events_total{result="success", stage="delivery"}` by 1 on success or `permission_events_total{result="failure", stage="delivery"}` by 1 on failure
 
 #### Scenario: Publish records OpenTelemetry gRPC span attributes
 - **WHEN** a permission update is published and delivered in `standalone` mode
