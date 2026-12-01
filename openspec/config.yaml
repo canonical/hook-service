@@ -13,6 +13,10 @@ context: |
   - internal/authorization: OpenFGA authorization model management and client wrapper
   - internal/openfga: Low-level OpenFGA client implementation with batching and model comparison
   - internal/importer: Salesforce import driver + sync logic
+  - internal/permissions: Transport-agnostic permission publisher factory, noop, and standalone gRPC publisher
+  - internal/permissions/envelope: Shared PermissionUpdateEnvelope chunking, trace correlation, and metrics recorder
+  - internal/grpcutil: Hydra OAuth2 client-credentials PerRPCCredentials, custom CA TLS, and gRPC dialing
+  - internal/kafka: Kafka permission publisher backend with TLS and SASL/OAUTHBEARER support
   - internal/storage: PostgreSQL storage layer using Squirrel SQL builder
   - pkg/web: HTTP router setup using Chi, wires services + middleware
   - cmd/: Cobra CLI commands (serve, import, groups, users, migrate)

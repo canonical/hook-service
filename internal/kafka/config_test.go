@@ -40,31 +40,36 @@ func oauthPublisherConfig() *Config {
 // originate here.
 func TestNewPublisherSelectsImplementation(t *testing.T) {
 	tests := []struct {
-		name        string
-		cfg         *Config
-		wantRealPub bool
+		name    string
+		cfg     *Config
+		wantErr bool
 	}{
 		{
-			name: "no brokers selects the noop publisher",
+			name:    "nil config returns error",
+			cfg:     nil,
+			wantErr: true,
+		},
+		{
+			name: "no brokers returns error",
 			cfg: &Config{
 				ServiceName: testServiceName,
 				Topic:       testTopic,
 			},
-			wantRealPub: false,
+			wantErr: true,
 		},
 		{
-			name: "empty broker slice selects the noop publisher",
+			name: "empty broker slice returns error",
 			cfg: &Config{
 				Brokers:     []string{},
 				ServiceName: testServiceName,
 				Topic:       testTopic,
 			},
-			wantRealPub: false,
+			wantErr: true,
 		},
 		{
-			name:        "a broker selects the permission publisher",
-			cfg:         newPublisherConfig(),
-			wantRealPub: true,
+			name:    "a broker selects the permission publisher",
+			cfg:     newPublisherConfig(),
+			wantErr: false,
 		},
 	}
 
@@ -74,8 +79,11 @@ func TestNewPublisherSelectsImplementation(t *testing.T) {
 			defer ctrl.Finish()
 
 			publisher, err := NewPublisher(tt.cfg, NewMockTracingInterface(ctrl), NewMockMonitorInterface(ctrl), NewMockLoggerInterface(ctrl))
-			if err != nil {
-				t.Fatalf("NewPublisher() unexpected error = %v", err)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("NewPublisher() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if tt.wantErr {
+				return
 			}
 			t.Cleanup(func() {
 				if err := publisher.Close(); err != nil {
@@ -83,14 +91,8 @@ func TestNewPublisherSelectsImplementation(t *testing.T) {
 				}
 			})
 
-			_, isReal := publisher.(*PermissionPublisher)
-			_, isNoop := publisher.(*NoopPublisher)
-
-			if isReal == isNoop {
-				t.Fatalf("publisher is neither exclusively a permission nor a noop publisher: %T", publisher)
-			}
-			if isReal != tt.wantRealPub {
-				t.Errorf("publisher is %T, want real publisher = %v", publisher, tt.wantRealPub)
+			if _, isReal := publisher.(*PermissionPublisher); !isReal {
+				t.Errorf("publisher is %T, want *PermissionPublisher", publisher)
 			}
 		})
 	}

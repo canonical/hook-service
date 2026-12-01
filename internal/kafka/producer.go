@@ -5,27 +5,23 @@ package kafka
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
-	"slices"
 	"time"
 
 	v1 "github.com/canonical/authorization-service/api/v1"
-	"github.com/google/uuid"
 	kafkago "github.com/segmentio/kafka-go"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/canonical/hook-service/internal/logging"
 	"github.com/canonical/hook-service/internal/monitoring"
+	"github.com/canonical/hook-service/internal/permissions/envelope"
 	"github.com/canonical/hook-service/internal/tracing"
 )
 
 // SchemaVersion is the envelope payload schema version.
-const SchemaVersion = "1"
+const SchemaVersion = envelope.SchemaVersion
 
 var _ PermissionPublisherInterface = (*PermissionPublisher)(nil)
 
@@ -102,8 +98,16 @@ func newPublisher(
 	monitor monitoring.MonitorInterface,
 	logger logging.LoggerInterface,
 ) *PermissionPublisher {
+	recorder := eventRecorder(monitor)
 	if kw, ok := writer.(*kafkago.Writer); ok && kw != nil && kw.Completion == nil {
 		kw.Completion = func(messages []kafkago.Message, err error) {
+			if recorder != nil && len(messages) > 0 {
+				result := "success"
+				if err != nil {
+					result = "error"
+				}
+				_ = recorder.IncPermissionEvents(result, "delivery", len(messages))
+			}
 			if err != nil && logger != nil {
 				logger.Errorf("failed to deliver %d kafka message(s): %v", len(messages), err)
 			}
@@ -120,7 +124,16 @@ func newPublisher(
 	}
 }
 
-// PublishOperations publishes one or more permission operations in a single envelope.
+// eventRecorder adapts monitor to envelope.EventRecorder when supported.
+func eventRecorder(monitor monitoring.MonitorInterface) envelope.EventRecorder {
+	if recorder, ok := monitor.(envelope.EventRecorder); ok {
+		return recorder
+	}
+	return nil
+}
+
+// PublishOperations publishes one or more permission operations chunked into envelopes
+// of at most MaxOperationsPerEnvelope operations each.
 // If ops is empty, it returns nil immediately without publishing.
 func (p *PermissionPublisher) PublishOperations(ctx context.Context, ops ...Operation) error {
 	if len(ops) == 0 {
@@ -174,66 +187,39 @@ func (p *PermissionPublisher) PublishDelete(ctx context.Context, subject, relati
 	})
 }
 
-// publish marshals and sends a PermissionUpdateEnvelope message to Kafka.
+// publish chunks, marshals, and sends PermissionUpdateEnvelope messages to Kafka.
 func (p *PermissionPublisher) publish(ctx context.Context, ops ...Operation) error {
-	if len(ops) == 0 {
+	envelopes := envelope.BuildEnvelopes(ctx, p.serviceName, ops)
+	if len(envelopes) == 0 {
 		return nil
 	}
 
-	messageID := uuid.New().String()
-	var idempotencyKey string
-	if len(ops) == 1 {
-		opName := "write"
-		if ops[0].Op == v1.PermissionOp_PERMISSION_OP_DELETE {
-			opName = "delete"
+	recorder := eventRecorder(p.monitor)
+	msgs := make([]kafkago.Message, 0, len(envelopes))
+	now := time.Now()
+	for _, env := range envelopes {
+		payload, err := proto.Marshal(env)
+		if err != nil {
+			if recorder != nil {
+				_ = recorder.IncPermissionEvents("error", "write", len(envelopes))
+			}
+			return fmt.Errorf("failed to marshal permission envelope: %v", err)
 		}
-		idempotencyKey = fmt.Sprintf("%s:%s:%s:%s:%s", ops[0].Subject, ops[0].Relation, ops[0].Object, opName, messageID)
-	} else {
-		opStrs := make([]string, len(ops))
-		for i, op := range ops {
-			opStrs[i] = fmt.Sprintf("%d:%s:%s:%s", op.Op, op.Subject, op.Relation, op.Object)
+		var key []byte
+		if len(env.GetOperations()) > 0 {
+			key = []byte(env.GetOperations()[0].GetObject())
 		}
-		slices.Sort(opStrs)
+		msgs = append(msgs, kafkago.Message{
+			Key:   key,
+			Value: payload,
+			Time:  now,
+		})
+	}
 
-		hasher := sha256.New()
-		for _, s := range opStrs {
-			hasher.Write([]byte(s + ";"))
+	if err := p.writer.WriteMessages(ctx, msgs...); err != nil {
+		if recorder != nil {
+			_ = recorder.IncPermissionEvents("error", "write", len(msgs))
 		}
-		hashHex := hex.EncodeToString(hasher.Sum(nil))
-		idempotencyKey = fmt.Sprintf("%s:batch:%s:%s", ops[0].Object, hashHex[:16], messageID)
-	}
-
-	protoOps := make([]*v1.PermissionOperation, len(ops))
-	for i, op := range ops {
-		protoOps[i] = &v1.PermissionOperation{
-			Op:       op.Op,
-			Subject:  op.Subject,
-			Relation: op.Relation,
-			Object:   op.Object,
-		}
-	}
-
-	envelope := &v1.PermissionUpdateEnvelope{
-		Version:        SchemaVersion,
-		Service:        p.serviceName,
-		MessageId:      messageID,
-		IdempotencyKey: idempotencyKey,
-		EventTime:      timestamppb.Now(),
-		Operations:     protoOps,
-	}
-
-	payload, err := proto.Marshal(envelope)
-	if err != nil {
-		return fmt.Errorf("failed to marshal permission envelope: %v", err)
-	}
-
-	msg := kafkago.Message{
-		Key:   []byte(ops[0].Object),
-		Value: payload,
-		Time:  time.Now(),
-	}
-
-	if err := p.writer.WriteMessages(ctx, msg); err != nil {
 		return fmt.Errorf("failed to write kafka message: %v", err)
 	}
 

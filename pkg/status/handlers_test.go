@@ -37,7 +37,7 @@ func TestAliveOK(t *testing.T) {
 	mockTracer.EXPECT().Start(gomock.Any(), gomock.Any()).Times(1).Return(context.TODO(), trace.SpanFromContext(req.Context()))
 
 	mux := chi.NewMux()
-	NewAPI(config.ModeStandalone, mockTracer, mockMonitor, mockLogger).RegisterEndpoints(mux)
+	NewAPI(config.PublishingModeNoop, mockTracer, mockMonitor, mockLogger).RegisterEndpoints(mux)
 
 	mux.ServeHTTP(w, req)
 	res := w.Result()
@@ -55,18 +55,22 @@ func TestAliveOK(t *testing.T) {
 	}
 }
 
-func TestAliveReportsDeploymentMode(t *testing.T) {
+func TestAliveReportsPublishingMode(t *testing.T) {
 	tests := []struct {
 		name string
-		mode config.DeploymentMode
+		mode config.PublishingMode
 	}{
 		{
+			name: "noop mode",
+			mode: config.PublishingModeNoop,
+		},
+		{
 			name: "platform mode",
-			mode: config.ModePlatform,
+			mode: config.PublishingModePlatform,
 		},
 		{
 			name: "standalone mode",
-			mode: config.ModeStandalone,
+			mode: config.PublishingModeStandalone,
 		},
 	}
 
