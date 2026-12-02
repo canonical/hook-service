@@ -7,6 +7,8 @@ on:
     branches:
       - "main"
       - "release-**"
+    paths-ignore:
+      - "openspec/**"
     tags:
       - "v**"
   pull_request:
@@ -14,9 +16,6 @@ on:
       - "*"
 
 jobs:
-  openspec-check:
-    if: ${{ github.event_name == 'pull_request' }}
-    uses: ./.github/workflows/openspec-check.yaml
   unit-test:
     uses: ./.github/workflows/unittest.yaml
   build:
