@@ -18,11 +18,7 @@ Non-goals:
 ## Requirements
 
 ### Requirement: Reconcile database with driver data
-The `import` command SHALL accept a `--sync` flag that, when present, reconciles the database against the current state of the external driver instead of performing an additive-only import. Reconciliation MUST:
-- Create groups present in the driver but absent from the database
-- Sync memberships for groups present in both the driver and the database
-- Delete groups present in the database but absent from the driver (only those matching the driver's prefix)
-- Never modify groups that do not match the driver's prefix
+The `import` command SHALL accept a `--sync` flag that reconciles the database against the external driver instead of performing an additive-only import, creating missing groups, syncing memberships for existing groups, and deleting stale driver-prefixed groups while leaving non-prefixed groups untouched.
 
 #### Scenario: New groups created
 - **WHEN** operator runs `import --sync --driver salesforce ...`
