@@ -1,7 +1,8 @@
 # artifact-security-gate Specification
 
 ## Purpose
-TBD - created by archiving change prerelease-secscan-gate. Update Purpose after archive.
+
+Enforce automated vulnerability gating across the `hook-service` CI and release lifecycle so vulnerable Go dependencies and container rock artifacts are caught before reaching `stable`. This covers PR static vulnerability pre-checks, release quarantine via pre-release GitHub Releases, candidate image scanning before promotion to `stable`, and scheduled CVE scans against published artifacts.
 ## Requirements
 ### Requirement: Pull request vulnerability pre-check
 The test verification workflow SHALL execute static vulnerability analysis on Go dependencies prior to initiating container image builds. If any high or critical vulnerability with a reachable execution path is detected, the workflow SHALL terminate with an error and skip container image construction.
