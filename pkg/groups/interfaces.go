@@ -6,12 +6,12 @@ package groups
 import (
 	"context"
 
-	"github.com/canonical/hook-service/internal/kafka"
+	"github.com/canonical/hook-service/internal/permissions"
 	"github.com/canonical/hook-service/internal/types"
 )
 
-// Operation is an alias to kafka.Operation for permission publishing.
-type Operation = kafka.Operation
+// Operation is an alias to permissions.Operation for permission publishing.
+type Operation = permissions.Operation
 
 type ServiceInterface interface {
 	ListGroups(context.Context) ([]*types.Group, error)

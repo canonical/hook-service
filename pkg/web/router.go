@@ -42,7 +42,7 @@ func NewRouter(
 	tenantValidator tenants.TenantValidatorInterface,
 	jwtVerifier authentication.TokenVerifierInterface,
 	publisher groups_api.PermissionPublisherInterface,
-	deploymentMode config.DeploymentMode,
+	publishingMode config.PublishingMode,
 	tracer tracing.TracingInterface,
 	monitor monitoring.MonitorInterface,
 	logger logging.LoggerInterface,
@@ -117,7 +117,7 @@ func NewRouter(
 		monitor,
 		logger).RegisterEndpoints(router)
 	metrics.NewAPI(logger).RegisterEndpoints(router)
-	status.NewAPI(deploymentMode, tracer, monitor, logger).RegisterEndpoints(router)
+	status.NewAPI(publishingMode, tracer, monitor, logger).RegisterEndpoints(router)
 
 	router.Mount("/api/v0/authz", authzRouter)
 

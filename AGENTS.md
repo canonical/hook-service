@@ -18,6 +18,10 @@ This is an identity platform webhook service that integrates with Ory Kratos for
 - **pkg/groups**: Group management service with gRPC handlers for CRUD operations
 - **internal/authorization**: OpenFGA authorization model management and client wrapper
 - **internal/openfga**: Low-level OpenFGA client implementation with batching and model comparison
+- **internal/permissions**: Transport-agnostic permission publisher factory (`noop`, `platform`, `standalone`) and async gRPC publisher
+- **internal/permissions/envelope**: Shared `PermissionUpdateEnvelope` chunking, trace correlation, and metrics recorder
+- **internal/grpcutil**: Hydra OAuth2 client-credentials `PerRPCCredentials`, custom CA TLS, and gRPC dialing
+- **internal/kafka**: Kafka permission publisher backend with TLS and SASL/OAUTHBEARER support
 - **internal/salesforce**: Optional external group provider integration
 - **pkg/web**: HTTP router setup using chi, wires all services together with middleware
 - **cmd/serve.go**: Application bootstrap - dependency injection happens here
@@ -485,8 +489,9 @@ See `internal/config/specs.go` for complete list:
 - `AUTHORIZATION_ENABLED`: Enable OpenFGA checks (default: false)
 - `OPENFGA_API_HOST`, `OPENFGA_STORE_ID`, `OPENFGA_API_TOKEN`: OpenFGA connection details
 - `SALESFORCE_DOMAIN`, `SALESFORCE_CONSUMER_KEY`, `SALESFORCE_CONSUMER_SECRET`: Salesforce OAuth configuration
-- `KAFKA_BROKERS`: Comma-separated broker addresses. Selects the deployment mode: set = `platform`, empty = `standalone` (default: empty)
-- `FEDERATED_SERVICE_NAME`: This deployment's identity as known to Authorization Service. Derives the permission topic (`permissions.<name>`) and the identity declared in each published event (default: `hook-service`)
+- `PERMISSIONS_PUBLISHING_MODE`: Permission publishing mode: `noop` (default, disabled), `platform` (Kafka), or `standalone` (Authorization Service gRPC)
+- `KAFKA_BROKERS`: Comma-separated broker addresses (required when `PERMISSIONS_PUBLISHING_MODE=platform`)
+- `FEDERATED_SERVICE_NAME`: This deployment's identity as known to Authorization Service. Derives the permission topic (`permissions.<name>`) in `platform` mode and `envelope.Service` in both `platform` and `standalone` modes (default: `hook-service`)
 - `KAFKA_AUTH_TYPE`: Kafka authentication mechanism: `none` or `oauthbearer` (default: `none`)
 - `KAFKA_OAUTH_TOKEN_URL`: Ory Hydra OAuth2 token endpoint URL (required when `KAFKA_AUTH_TYPE=oauthbearer`)
 - `KAFKA_OAUTH_CLIENT_ID`: OAuth2 client ID registered in Ory Hydra (required when `KAFKA_AUTH_TYPE=oauthbearer`)
@@ -497,15 +502,17 @@ See `internal/config/specs.go` for complete list:
 - `KAFKA_TLS_ENABLED`: Enable TLS encryption on Kafka broker connections, required for `SASL_SSL` (default: `false`)
 - `KAFKA_TLS_CA_FILE`: Path to custom PEM CA certificate file for validating Kafka broker TLS (optional; defaults to system truststore)
 - `KAFKA_TLS_INSECURE_SKIP_VERIFY`: Insecurely skip Kafka broker TLS certificate verification (default: `false`; testing only)
+- `AUTHORIZATION_SERVICE_GRPC_ADDRESS`: Authorization Service gRPC ingestion address `host:port` (required when `PERMISSIONS_PUBLISHING_MODE=standalone`)
+- `AUTHORIZATION_SERVICE_GRPC_TIMEOUT`: Per-RPC timeout for gRPC permission ingestion calls (default: `5s`)
+- `AUTHORIZATION_SERVICE_GRPC_WORKERS`: Concurrent background worker goroutines draining the gRPC queue (default: `5`)
+- `AUTHORIZATION_SERVICE_TLS_ENABLED`: Enable TLS on the Authorization Service gRPC connection (default: `false`)
+- `AUTHORIZATION_SERVICE_TLS_CA_FILE`: Path to custom PEM CA certificate file for Authorization Service gRPC TLS (optional)
+- `SERVICE_TOKEN_URL`, `SERVICE_CLIENT_ID`, `SERVICE_CLIENT_SECRET`, `SERVICE_TOKEN_SCOPES`, `SERVICE_TOKEN_CA_FILE`: Ory Hydra OAuth2 client-credentials settings for `standalone` mode
 - `API_TOKEN`: Optional bearer token for webhook endpoint protection
 - `LOG_LEVEL`: debug, info, error (default: error)
 - `TRACING_ENABLED`: Enable OpenTelemetry (default: true)
 
-Deployment mode is derived from `KAFKA_BROKERS` alone and is never inferred from
-`FEDERATED_SERVICE_NAME`. The two are configured independently; when they disagree the
-service warns at startup and continues. In standalone mode (`KAFKA_BROKERS` empty), Kafka
-security validation is bypassed, and a warning is logged if Kafka auth/TLS parameters are
-present.
+Permission publishing mode is configured explicitly via `PERMISSIONS_PUBLISHING_MODE` (`noop`, `platform`, or `standalone`) and reported on `GET /api/v0/status`. Inactive transport settings and plaintext `standalone` configurations emit startup warnings without blocking startup.
 
 ### Deploying with Charmed Kafka & Ory Hydra (SASL_SSL + OAUTHBEARER)
 
@@ -521,6 +528,7 @@ In production environments managed by Charmed Operators:
      - Integrated with Ory Hydra (via charm relation or configuring Hydra's JWKS endpoint).
      - Broker listener protocol set to `SASL_SSL`.
 3. **Hook Service Charm / Workload Configuration**:
+   - `PERMISSIONS_PUBLISHING_MODE`: Set to `platform`.
    - `KAFKA_BROKERS`: Set to comma-separated broker addresses.
    - `KAFKA_AUTH_TYPE`: Set to `oauthbearer`.
    - `KAFKA_TLS_ENABLED`: Set to `true`.

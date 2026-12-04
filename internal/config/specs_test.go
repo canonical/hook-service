@@ -9,19 +9,74 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kelseyhightower/envconfig"
 )
 
-func TestDeploymentModeValues(t *testing.T) {
-	if ModePlatform != "platform" {
-		t.Errorf("ModePlatform = %q, want %q", ModePlatform, "platform")
+func TestPublishingModeValues(t *testing.T) {
+	if PublishingModeNoop != "noop" {
+		t.Errorf("PublishingModeNoop = %q, want %q", PublishingModeNoop, "noop")
 	}
-	if ModeStandalone != "standalone" {
-		t.Errorf("ModeStandalone = %q, want %q", ModeStandalone, "standalone")
+	if PublishingModePlatform != "platform" {
+		t.Errorf("PublishingModePlatform = %q, want %q", PublishingModePlatform, "platform")
 	}
-	if ModePlatform == ModeStandalone {
-		t.Error("deployment modes must be distinguishable")
+	if PublishingModeStandalone != "standalone" {
+		t.Errorf("PublishingModeStandalone = %q, want %q", PublishingModeStandalone, "standalone")
+	}
+}
+
+func TestParsePublishingMode(t *testing.T) {
+	tests := []struct {
+		name    string
+		raw     string
+		want    PublishingMode
+		wantErr bool
+	}{
+		{name: "empty defaults to noop", raw: "", want: PublishingModeNoop},
+		{name: "whitespace defaults to noop", raw: "  	\n ", want: PublishingModeNoop},
+		{name: "noop", raw: "noop", want: PublishingModeNoop},
+		{name: "NOOP uppercase trimmed", raw: "  NOOP \n", want: PublishingModeNoop},
+		{name: "platform", raw: "platform", want: PublishingModePlatform},
+		{name: "Platform mixed case", raw: " Platform ", want: PublishingModePlatform},
+		{name: "standalone", raw: "standalone", want: PublishingModeStandalone},
+		{name: "STANDALONE uppercase", raw: "	STANDALONE\n", want: PublishingModeStandalone},
+		{name: "unrecognized mode", raw: "hybrid", wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := ParsePublishingMode(tt.raw)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("ParsePublishingMode(%q) error = %v, wantErr %v", tt.raw, err, tt.wantErr)
+			}
+			if got != tt.want {
+				t.Errorf("ParsePublishingMode(%q) = %q, want %q", tt.raw, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestParseScopes(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  string
+		want []string
+	}{
+		{name: "empty", raw: "", want: []string{}},
+		{name: "whitespace only", raw: "   	\n", want: []string{}},
+		{name: "comma separated", raw: "openid,profile,email", want: []string{"openid", "profile", "email"}},
+		{name: "space separated", raw: "openid profile email", want: []string{"openid", "profile", "email"}},
+		{name: "mixed commas and whitespace", raw: " openid,  profile 	, email ", want: []string{"openid", "profile", "email"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := ParseScopes(tt.raw)
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("ParseScopes(%q) = %v, want %v", tt.raw, got, tt.want)
+			}
+		})
 	}
 }
 
@@ -445,6 +500,8 @@ func TestEnvSpecRedaction(t *testing.T) {
 		KafkaOAuthClientID:       "oauth-client-id-abc",
 		KafkaOAuthClientSecret:   "oauth-client-secret-def",
 		KafkaOAuthAudience:       "kafka",
+		ServiceClientID:          "svc-client-id-ghi",
+		ServiceClientSecret:      "svc-client-secret-jkl",
 	}
 
 	rawSecrets := []string{
@@ -452,6 +509,7 @@ func TestEnvSpecRedaction(t *testing.T) {
 		"fga-secret-456",
 		"sf-secret-789",
 		"oauth-client-secret-def",
+		"svc-client-secret-jkl",
 		"dbpass123",
 		"reppass456",
 	}
@@ -609,61 +667,23 @@ func TestKafkaBrokerList(t *testing.T) {
 	}
 }
 
-// TestDeploymentMode asserts the mode is derived from usable brokers alone, never from
-// the federated service name.
-func TestDeploymentMode(t *testing.T) {
-	tests := []struct {
-		name  string
-		specs *EnvSpec
-		want  DeploymentMode
-	}{
-		{
-			name:  "no brokers is standalone",
-			specs: &EnvSpec{},
-			want:  ModeStandalone,
-		},
-		{
-			name:  "blank-only brokers are standalone",
-			specs: &EnvSpec{KafkaBrokers: []string{"", "   "}},
-			want:  ModeStandalone,
-		},
-		{
-			name:  "a usable broker is platform",
-			specs: &EnvSpec{KafkaBrokers: []string{"localhost:9092"}},
-			want:  ModePlatform,
-		},
-		{
-			name:  "a usable broker among blanks is platform",
-			specs: &EnvSpec{KafkaBrokers: []string{"  ", "localhost:9092"}},
-			want:  ModePlatform,
-		},
-		{
-			name:  "a named service without brokers stays standalone",
-			specs: &EnvSpec{FederatedServiceName: "portal"},
-			want:  ModeStandalone,
-		},
-		{
-			name: "the default service name with brokers is still platform",
-			specs: &EnvSpec{
-				FederatedServiceName: DefaultFederatedServiceName,
-				KafkaBrokers:         []string{"localhost:9092"},
-			},
-			want: ModePlatform,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := tt.specs.DeploymentMode(); got != tt.want {
-				t.Errorf("DeploymentMode() = %q, want %q", got, tt.want)
-			}
-		})
-	}
-}
-
-// TestValidate asserts which misconfigurations block startup in each mode: the
-// federated service name is always checked, broker security only where it is used.
+// TestValidate asserts which misconfigurations block startup in each publishing mode:
+// the federated service name and publishing mode are always checked; transport settings
+// are validated only for the active mode.
 func TestValidate(t *testing.T) {
+	validStandalone := func() *EnvSpec {
+		return &EnvSpec{
+			FederatedServiceName:            DefaultFederatedServiceName,
+			PermissionsPublishingMode:       string(PublishingModeStandalone),
+			AuthorizationServiceGRPCAddress: "localhost:9091",
+			AuthorizationServiceGRPCTimeout: DefaultAuthorizationServiceGRPCTimeout,
+			AuthorizationServiceGRPCWorkers: DefaultAuthorizationServiceGRPCWorkers,
+			ServiceTokenURL:                 "https://hydra.example.com/oauth2/token",
+			ServiceClientID:                 "hook-client",
+			ServiceClientSecret:             "hook-secret",
+		}
+	}
+
 	tests := []struct {
 		name      string
 		specs     *EnvSpec
@@ -671,17 +691,37 @@ func TestValidate(t *testing.T) {
 		targetErr error
 	}{
 		{
-			name: "valid standalone configuration",
+			name: "valid default noop configuration",
 			specs: &EnvSpec{
 				FederatedServiceName: DefaultFederatedServiceName,
 			},
 		},
 		{
+			name: "valid explicit noop configuration",
+			specs: &EnvSpec{
+				FederatedServiceName:      DefaultFederatedServiceName,
+				PermissionsPublishingMode: "noop",
+			},
+		},
+		{
 			name: "valid platform configuration",
 			specs: &EnvSpec{
-				FederatedServiceName: "portal",
-				KafkaBrokers:         []string{"localhost:9092"},
+				FederatedServiceName:      "portal",
+				PermissionsPublishingMode: "platform",
+				KafkaBrokers:              []string{"localhost:9092"},
 			},
+		},
+		{
+			name:  "valid standalone configuration",
+			specs: validStandalone(),
+		},
+		{
+			name: "unrecognized publishing mode rejected",
+			specs: &EnvSpec{
+				FederatedServiceName:      DefaultFederatedServiceName,
+				PermissionsPublishingMode: "hybrid",
+			},
+			wantErr: "invalid permissions publishing mode",
 		},
 		{
 			name: "empty federated service name",
@@ -705,19 +745,29 @@ func TestValidate(t *testing.T) {
 			wantErr: "invalid federated service configuration",
 		},
 		{
-			name: "broker address without a port",
+			name: "platform mode missing brokers rejected",
 			specs: &EnvSpec{
-				FederatedServiceName: DefaultFederatedServiceName,
-				KafkaBrokers:         []string{"localhost"},
+				FederatedServiceName:      DefaultFederatedServiceName,
+				PermissionsPublishingMode: "platform",
+			},
+			wantErr: "KAFKA_BROKERS must be configured",
+		},
+		{
+			name: "platform mode broker address without a port",
+			specs: &EnvSpec{
+				FederatedServiceName:      DefaultFederatedServiceName,
+				PermissionsPublishingMode: "platform",
+				KafkaBrokers:              []string{"localhost"},
 			},
 			wantErr: "invalid kafka configuration",
 		},
 		{
 			name: "unsupported auth type in platform mode",
 			specs: &EnvSpec{
-				FederatedServiceName: DefaultFederatedServiceName,
-				KafkaBrokers:         []string{"localhost:9092"},
-				KafkaAuthType:        "kerberos",
+				FederatedServiceName:      DefaultFederatedServiceName,
+				PermissionsPublishingMode: "platform",
+				KafkaBrokers:              []string{"localhost:9092"},
+				KafkaAuthType:             "kerberos",
 			},
 			wantErr:   "invalid kafka security configuration",
 			targetErr: ErrUnsupportedKafkaAuthType,
@@ -725,29 +775,31 @@ func TestValidate(t *testing.T) {
 		{
 			name: "oauthbearer missing credentials in platform mode",
 			specs: &EnvSpec{
-				FederatedServiceName: DefaultFederatedServiceName,
-				KafkaBrokers:         []string{"localhost:9092"},
-				KafkaAuthType:        KafkaAuthTypeOAuthBearer,
+				FederatedServiceName:      DefaultFederatedServiceName,
+				PermissionsPublishingMode: "platform",
+				KafkaBrokers:              []string{"localhost:9092"},
+				KafkaAuthType:             KafkaAuthTypeOAuthBearer,
 			},
 			wantErr:   "invalid kafka security configuration",
 			targetErr: ErrMissingOAuthTokenURL,
 		},
 		{
-			name: "incomplete oauthbearer without brokers is inert",
+			name: "incomplete kafka oauthbearer in noop mode is inert",
 			specs: &EnvSpec{
 				FederatedServiceName: DefaultFederatedServiceName,
 				KafkaAuthType:        KafkaAuthTypeOAuthBearer,
 			},
 		},
 		{
-			name: "unsupported auth type without brokers is inert",
-			specs: &EnvSpec{
-				FederatedServiceName: DefaultFederatedServiceName,
-				KafkaAuthType:        "kerberos",
-			},
+			name: "unsupported kafka auth type in standalone mode is inert",
+			specs: func() *EnvSpec {
+				s := validStandalone()
+				s.KafkaAuthType = "kerberos"
+				return s
+			}(),
 		},
 		{
-			name: "an invalid service name is rejected even in standalone mode",
+			name: "invalid service name rejected even in noop mode",
 			specs: &EnvSpec{
 				FederatedServiceName: "hook service",
 				KafkaAuthType:        KafkaAuthTypeOAuthBearer,
@@ -755,12 +807,87 @@ func TestValidate(t *testing.T) {
 			wantErr: "invalid federated service configuration",
 		},
 		{
-			name: "blank-only brokers skip broker and security validation",
-			specs: &EnvSpec{
-				FederatedServiceName: DefaultFederatedServiceName,
-				KafkaBrokers:         []string{"   "},
-				KafkaAuthType:        KafkaAuthTypeOAuthBearer,
-			},
+			name: "standalone missing grpc address rejected",
+			specs: func() *EnvSpec {
+				s := validStandalone()
+				s.AuthorizationServiceGRPCAddress = "   "
+				return s
+			}(),
+			wantErr: "AUTHORIZATION_SERVICE_GRPC_ADDRESS is required",
+		},
+		{
+			name: "standalone malformed grpc address rejected",
+			specs: func() *EnvSpec {
+				s := validStandalone()
+				s.AuthorizationServiceGRPCAddress = "localhost"
+				return s
+			}(),
+			wantErr: "invalid AUTHORIZATION_SERVICE_GRPC_ADDRESS",
+		},
+		{
+			name: "standalone missing service token url rejected",
+			specs: func() *EnvSpec {
+				s := validStandalone()
+				s.ServiceTokenURL = ""
+				return s
+			}(),
+			wantErr: "SERVICE_TOKEN_URL is required",
+		},
+		{
+			name: "standalone malformed service token url rejected",
+			specs: func() *EnvSpec {
+				s := validStandalone()
+				s.ServiceTokenURL = "ftp://hydra.example.com/token"
+				return s
+			}(),
+			wantErr: "invalid SERVICE_TOKEN_URL",
+		},
+		{
+			name: "standalone missing client id rejected",
+			specs: func() *EnvSpec {
+				s := validStandalone()
+				s.ServiceClientID = "  "
+				return s
+			}(),
+			wantErr: "SERVICE_CLIENT_ID is required",
+		},
+		{
+			name: "standalone missing client secret rejected",
+			specs: func() *EnvSpec {
+				s := validStandalone()
+				s.ServiceClientSecret = ""
+				return s
+			}(),
+			wantErr: "SERVICE_CLIENT_SECRET is required",
+		},
+		{
+			name: "standalone non-positive timeout rejected",
+			specs: func() *EnvSpec {
+				s := validStandalone()
+				s.AuthorizationServiceGRPCTimeout = 0
+				return s
+			}(),
+			wantErr: "AUTHORIZATION_SERVICE_GRPC_TIMEOUT must be positive",
+		},
+		{
+			name: "standalone non-positive workers rejected",
+			specs: func() *EnvSpec {
+				s := validStandalone()
+				s.AuthorizationServiceGRPCWorkers = -1
+				return s
+			}(),
+			wantErr: "AUTHORIZATION_SERVICE_GRPC_WORKERS must be positive",
+		},
+		{
+			name: "standalone accepts http token url and trims whitespace",
+			specs: func() *EnvSpec {
+				s := validStandalone()
+				s.PermissionsPublishingMode = "  STANDALONE \n"
+				s.AuthorizationServiceGRPCAddress = " localhost:9091 "
+				s.ServiceTokenURL = "http://localhost:4444/oauth2/token"
+				s.AuthorizationServiceGRPCTimeout = 2 * time.Second
+				return s
+			}(),
 		},
 	}
 

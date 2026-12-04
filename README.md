@@ -50,8 +50,9 @@ The application is configured via environment variables.
 | `REPLICA_DB_MAX_CONN_IDLE_TIME` | Max replica connection idle time | `30m` |
 | `MAX_REPLICA_LAG_MS` | Max replication lag before falling back to primary | `1000` |
 | `REPLICA_POOL_SIZE_MULTIPLIER` | Multiplier for sizing replica pool relative to primary pool | `1.0` |
-| `KAFKA_BROKERS` | Comma-separated Kafka broker addresses. Selects the deployment mode: set = `platform`, empty = `standalone` | |
-| `FEDERATED_SERVICE_NAME` | This deployment's identity as known to Authorization Service. Derives the permission topic (`permissions.<name>`) and the identity declared in each event | `hook-service` |
+| `PERMISSIONS_PUBLISHING_MODE` | Permission event publishing mode: `noop` (disabled), `platform` (Kafka), or `standalone` (Authorization Service gRPC) | `noop` |
+| `KAFKA_BROKERS` | Comma-separated Kafka broker addresses (required when `PERMISSIONS_PUBLISHING_MODE=platform`) | |
+| `FEDERATED_SERVICE_NAME` | This deployment's identity as known to Authorization Service. Derives the permission topic (`permissions.<name>`) in `platform` mode and the identity declared in each event in `platform` and `standalone` modes | `hook-service` |
 | `KAFKA_AUTH_TYPE` | Kafka authentication mechanism: `none` or `oauthbearer` | `none` |
 | `KAFKA_OAUTH_TOKEN_URL` | Ory Hydra OAuth2 token endpoint URL (required when `KAFKA_AUTH_TYPE=oauthbearer`) | |
 | `KAFKA_OAUTH_CLIENT_ID` | OAuth2 client ID registered in Ory Hydra (required when `KAFKA_AUTH_TYPE=oauthbearer`) | |
@@ -62,21 +63,32 @@ The application is configured via environment variables.
 | `KAFKA_TLS_ENABLED` | Enable TLS encryption on Kafka broker connections, required for `SASL_SSL` | `false` |
 | `KAFKA_TLS_CA_FILE` | Path to custom PEM CA certificate file for validating Kafka broker TLS (defaults to system truststore) | |
 | `KAFKA_TLS_INSECURE_SKIP_VERIFY` | Insecurely skip Kafka broker TLS certificate verification (testing only) | `false` |
+| `AUTHORIZATION_SERVICE_GRPC_ADDRESS` | Authorization Service gRPC ingestion address `host:port` (required when `PERMISSIONS_PUBLISHING_MODE=standalone`) | |
+| `AUTHORIZATION_SERVICE_GRPC_TIMEOUT` | Per-RPC timeout for gRPC permission ingestion calls | `5s` |
+| `AUTHORIZATION_SERVICE_GRPC_WORKERS` | Concurrent background worker goroutines draining the gRPC envelope queue | `5` |
+| `AUTHORIZATION_SERVICE_TLS_ENABLED` | Enable TLS on the Authorization Service gRPC connection | `false` |
+| `AUTHORIZATION_SERVICE_TLS_CA_FILE` | Path to custom PEM CA certificate file for validating Authorization Service gRPC TLS (defaults to system truststore) | |
+| `SERVICE_TOKEN_URL` | Ory Hydra OAuth2 token endpoint URL for `standalone` gRPC Bearer JWTs | |
+| `SERVICE_CLIENT_ID` | OAuth2 client ID for `standalone` gRPC Bearer JWTs | |
+| `SERVICE_CLIENT_SECRET` | OAuth2 client secret for `standalone` gRPC Bearer JWTs | |
+| `SERVICE_TOKEN_SCOPES` | Comma- or whitespace-separated OAuth2 scopes requested for `standalone` gRPC Bearer JWTs | |
+| `SERVICE_TOKEN_CA_FILE` | Path to custom PEM CA certificate file for validating `SERVICE_TOKEN_URL` TLS (defaults to system truststore) | |
 
 ## Features
 
-### Deployment modes
+### Permission publishing modes
 
-`hook-service` runs in one of two modes, selected at startup from `KAFKA_BROKERS` alone:
+`hook-service` runs in one of three permission publishing modes, configured explicitly via `PERMISSIONS_PUBLISHING_MODE`:
 
 | Mode | Selected when | Behaviour |
 |---|---|---|
-| `standalone` | `KAFKA_BROKERS` is empty | No permission events are published. This is the Canonical Identity Platform deployment. |
-| `platform` | `KAFKA_BROKERS` is set | Permission event publishing is enabled. This is the deployment shape used by Canonical Portal. |
+| `noop` (default) | `PERMISSIONS_PUBLISHING_MODE` is unset, empty, or `noop` | No permission events are published. Neither Kafka nor Authorization Service gRPC configuration is required. |
+| `platform` | `PERMISSIONS_PUBLISHING_MODE=platform` | Publishes `PermissionUpdateEnvelope` messages asynchronously to Kafka topic `permissions.<FEDERATED_SERVICE_NAME>`. Requires `KAFKA_BROKERS`. |
+| `standalone` | `PERMISSIONS_PUBLISHING_MODE=standalone` | Publishes `PermissionUpdateEnvelope` messages asynchronously to Authorization Service `PermissionIngestionService/IngestPermissionUpdate` over gRPC with Ory Hydra OAuth2 client-credentials Bearer JWTs. Does not require Kafka. |
 
-The active mode is logged at startup and reported by `GET /api/v0/status` as the `mode` field, so the behaviour of a running instance can be determined without access to its configuration.
+The active mode is logged at startup and reported by `GET /api/v0/status` as the `mode` field (`noop`, `platform`, or `standalone`), so the behaviour of a running instance can be determined without access to its configuration.
 
-`FEDERATED_SERVICE_NAME` is configured independently of the mode. The two may disagree — a named deployment without brokers, or the default name with brokers — and both cases are warned at startup without preventing startup.
+`FEDERATED_SERVICE_NAME` defaults to `hook-service` (valid in both `platform` and `standalone` modes without warning) and can be overridden (for example, `portal`). Setting a non-default `FEDERATED_SERVICE_NAME` while running in `noop` mode emits a startup warning.
 
 ### Permission event publishing
 
@@ -90,6 +102,8 @@ The active mode is logged at startup and reported by `GET /api/v0/status` as the
 Events are protobuf-encoded `PermissionUpdateEnvelope` messages intended for consumption by Authorization Service to synchronise authorization state in OpenFGA. The schema is not redefined here: the generated types are imported from Authorization Service (`github.com/canonical/authorization-service/api/v1`), which owns the contract and consumes the events.
 
 **No permission events are currently published.** The publisher is wired and configurable but has no callers: group creation, update, deletion, and membership changes do not emit events in either mode. Publishing will be introduced once the per-group authorization model it should describe is defined.
+
+> **Upgrading / Breaking Changes:** Mode selection is now explicit via `PERMISSIONS_PUBLISHING_MODE` (`noop`, `platform`, or `standalone`). Deployments that previously relied on setting `KAFKA_BROKERS` alone to enable Kafka publishing must now also set `PERMISSIONS_PUBLISHING_MODE=platform`. In addition, `GET /api/v0/status` now reports `"mode": "noop"` (instead of `"standalone"`) when permission publishing is disabled; `"standalone"` now means gRPC permission publishing without Kafka.
 
 Delivery, when publishing is introduced, is asynchronous and fire-and-forget: it is decoupled from PostgreSQL transactions, so database operations succeed regardless of broker availability, and delivery failures are reported through a background completion handler rather than to the caller.
 
@@ -114,6 +128,7 @@ In production environments managed by Charmed Operators:
    - Set broker listener protocol to `SASL_SSL`.
 
 3. **Hook Service Workload Configuration**:
+   - `PERMISSIONS_PUBLISHING_MODE`: Set to `platform`.
    - `KAFKA_BROKERS`: Comma-separated broker addresses.
    - `KAFKA_AUTH_TYPE`: Set to `oauthbearer`.
    - `KAFKA_TLS_ENABLED`: Set to `true`.

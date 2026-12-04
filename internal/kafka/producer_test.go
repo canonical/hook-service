@@ -624,17 +624,95 @@ func TestPermissionPublisher_ReportsConfiguredDestination(t *testing.T) {
 	}
 }
 
-func TestNoopPublisher(t *testing.T) {
-	noop := NewNoopPublisher(nil, nil, nil)
-	ctx := t.Context()
+type testEventRecorderMonitor struct {
+	*MockMonitorInterface
+	counts map[string]int
+}
 
-	if err := noop.PublishWrite(ctx, "user:1", "owner", "group-in-claim:1"); err != nil {
-		t.Errorf("expected nil error, got: %v", err)
-	}
-	if err := noop.PublishDelete(ctx, "user:1", "owner", "group-in-claim:1"); err != nil {
-		t.Errorf("expected nil error, got: %v", err)
-	}
-	if err := noop.Close(); err != nil {
-		t.Errorf("expected nil error, got: %v", err)
-	}
+func (m *testEventRecorderMonitor) IncPermissionEvents(result, stage string, n int) error {
+	m.counts[result+":"+stage] += n
+	return nil
+}
+
+func TestPermissionPublisherChunkingAndMetrics(t *testing.T) {
+	t.Run("chunks >100 operations into multiple kafka messages", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+
+		mockTracer := NewMockTracingInterface(ctrl)
+		mockMonitor := &testEventRecorderMonitor{
+			MockMonitorInterface: NewMockMonitorInterface(ctrl),
+			counts:               make(map[string]int),
+		}
+		mockLogger := NewMockLoggerInterface(ctrl)
+		mockWriter := NewMockKafkaWriterInterface(ctrl)
+
+		mockTracer.EXPECT().Start(gomock.Any(), "kafka.PermissionPublisher.PublishOperations", gomock.Any()).
+			Return(t.Context(), noop.Span{})
+		mockMonitor.EXPECT().SetDependencyAvailability(map[string]string{"component": "kafka"}, float64(1)).Return(nil)
+
+		var gotMsgs []kafkago.Message
+		mockWriter.EXPECT().WriteMessages(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, msgs ...kafkago.Message) error {
+			gotMsgs = append(gotMsgs, msgs...)
+			return nil
+		})
+
+		ops := make([]Operation, 150)
+		for i := range ops {
+			ops[i] = Operation{
+				Op:       v1.PermissionOp_PERMISSION_OP_WRITE,
+				Subject:  "user:1",
+				Relation: "member",
+				Object:   "group:big",
+			}
+		}
+
+		pub := NewPermissionPublisher(mockWriter, "portal", "permissions.portal", mockTracer, mockMonitor, mockLogger)
+		if err := pub.PublishOperations(t.Context(), ops...); err != nil {
+			t.Fatalf("PublishOperations(150) error = %v", err)
+		}
+		if len(gotMsgs) != 2 {
+			t.Fatalf("got %d kafka messages, want 2 (100 + 50)", len(gotMsgs))
+		}
+	})
+
+	t.Run("records write error and completion delivery metrics", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+
+		mockTracer := NewMockTracingInterface(ctrl)
+		mockMonitor := &testEventRecorderMonitor{
+			MockMonitorInterface: NewMockMonitorInterface(ctrl),
+			counts:               make(map[string]int),
+		}
+		mockLogger := NewMockLoggerInterface(ctrl)
+		mockWriter := NewMockKafkaWriterInterface(ctrl)
+
+		mockTracer.EXPECT().Start(gomock.Any(), "kafka.PermissionPublisher.PublishOperations", gomock.Any()).
+			Return(t.Context(), noop.Span{})
+		mockWriter.EXPECT().WriteMessages(gomock.Any(), gomock.Any()).Return(errors.New("broker down"))
+		mockMonitor.EXPECT().SetDependencyAvailability(map[string]string{"component": "kafka"}, float64(0)).Return(nil)
+
+		pub := NewPermissionPublisher(mockWriter, "hook-service", "permissions.hook-service", mockTracer, mockMonitor, mockLogger)
+		if err := pub.PublishWrite(t.Context(), "user:1", "member", "group:1"); err == nil {
+			t.Fatal("expected error on WriteMessages failure, got nil")
+		}
+		if got := mockMonitor.counts["error:write"]; got != 1 {
+			t.Errorf("permission_events_total{error,write} = %d, want 1", got)
+		}
+
+		// Verify kafka.Writer Completion callback records batch delivery metrics.
+		kw := NewKafkaWriter([]string{"localhost:9092"}, "permissions.hook-service", nil)
+		mockLogger.EXPECT().Errorf(gomock.Any(), gomock.Any(), gomock.Any()).Times(1)
+		_ = NewPermissionPublisher(kw, "hook-service", "permissions.hook-service", mockTracer, mockMonitor, mockLogger)
+
+		kw.Completion([]kafkago.Message{{}, {}, {}}, nil)
+		kw.Completion([]kafkago.Message{{}, {}}, errors.New("delivery failed"))
+		if got := mockMonitor.counts["success:delivery"]; got != 3 {
+			t.Errorf("permission_events_total{success,delivery} = %d, want 3", got)
+		}
+		if got := mockMonitor.counts["error:delivery"]; got != 2 {
+			t.Errorf("permission_events_total{error,delivery} = %d, want 2", got)
+		}
+	})
 }
