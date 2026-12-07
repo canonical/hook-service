@@ -23,5 +23,5 @@ permissions:
 
 jobs:
   detect-drift:
-    uses: canonical/identity-team/.github/workflows/_openspec-drift-detect.yaml@740d2652da0eb646fa9091d9ca4801a159598a77 # v1.22.0
+    uses: canonical/identity-team/.github/workflows/_openspec-drift-detect.yaml@9fe7464fbcd4908f221d570f9bb40e97c76a1665 # v1.23.0
     secrets: inherit
