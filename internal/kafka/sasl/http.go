@@ -6,12 +6,10 @@ package sasl
 import (
 	"crypto/tls"
 	"crypto/x509"
-	"errors"
-	"fmt"
 	"net/http"
-	"os"
-	"strings"
 	"time"
+
+	"github.com/canonical/hook-service/internal/tlsutil"
 )
 
 // DefaultOAuthHTTPTimeout is the default request timeout for the OAuth token endpoint.
@@ -20,24 +18,7 @@ const DefaultOAuthHTTPTimeout = 10 * time.Second
 // LoadOAuthCertPool loads a dedicated CA certificate pool from the specified PEM file path.
 // If caFile is empty, it returns nil, indicating the system truststore should be used.
 func LoadOAuthCertPool(caFile string) (*x509.CertPool, error) {
-	if strings.TrimSpace(caFile) == "" {
-		return nil, nil
-	}
-
-	pemData, err := os.ReadFile(caFile)
-	if err != nil {
-		if pathErr, ok := errors.AsType[*os.PathError](err); ok {
-			return nil, fmt.Errorf("failed to read oauth ca certificate file %q (path error: %v): %w", pathErr.Path, pathErr.Err, err)
-		}
-		return nil, fmt.Errorf("failed to read oauth ca certificate file %q: %w", caFile, err)
-	}
-
-	pool := x509.NewCertPool()
-	if ok := pool.AppendCertsFromPEM(pemData); !ok {
-		return nil, fmt.Errorf("failed to parse oauth ca certificates from %q: no valid PEM certificates found", caFile)
-	}
-
-	return pool, nil
+	return tlsutil.LoadCertPool(caFile, "oauth")
 }
 
 // NewOAuthHTTPClient constructs an HTTP client for communicating with the OAuth2 token endpoint.

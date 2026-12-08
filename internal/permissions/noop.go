@@ -1,7 +1,7 @@
 // Copyright 2026 Canonical Ltd.
 // SPDX-License-Identifier: AGPL-3.0-only
 
-package kafka
+package permissions
 
 import (
 	"context"
@@ -11,9 +11,9 @@ import (
 	"github.com/canonical/hook-service/internal/tracing"
 )
 
-var _ PermissionPublisherInterface = (*NoopPublisher)(nil)
+var _ Publisher = (*NoopPublisher)(nil)
 
-// NoopPublisher is a no-op implementation of PermissionPublisherInterface.
+// NoopPublisher is a discarding implementation of Publisher used in noop mode.
 type NoopPublisher struct{}
 
 // NewNoopPublisher creates a new NoopPublisher.

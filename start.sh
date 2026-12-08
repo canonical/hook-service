@@ -99,6 +99,7 @@ export AUTHENTICATION_ENABLED="true"
 export AUTHENTICATION_ISSUER="http://localhost:4444"
 export AUTHENTICATION_ALLOWED_SUBJECTS="$AUTH_CLIENT_ID"
 export AUTHENTICATION_REQUIRED_SCOPE="hook-service:admin"
+export PERMISSIONS_PUBLISHING_MODE="${PERMISSIONS_PUBLISHING_MODE:-noop}"
 
 echo "Running database migrations..."
 ./app migrate --dsn $DSN up

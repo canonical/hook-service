@@ -104,7 +104,7 @@ func TestIntegration_JWTAuthentication(t *testing.T) {
 		tenantValidator,
 		verifier,
 		nil,
-		config.ModeStandalone,
+		config.PublishingModeNoop,
 		tracer,
 		monitor,
 		logger,

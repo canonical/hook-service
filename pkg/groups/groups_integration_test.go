@@ -14,10 +14,10 @@ import (
 	"github.com/canonical/hook-service/internal/authorization"
 	"github.com/canonical/hook-service/internal/config"
 	"github.com/canonical/hook-service/internal/db"
-	"github.com/canonical/hook-service/internal/kafka"
 	"github.com/canonical/hook-service/internal/logging"
 	"github.com/canonical/hook-service/internal/monitoring"
 	"github.com/canonical/hook-service/internal/openfga"
+	"github.com/canonical/hook-service/internal/permissions"
 	"github.com/canonical/hook-service/internal/pool"
 	"github.com/canonical/hook-service/internal/storage"
 	"github.com/canonical/hook-service/internal/tenants"
@@ -35,7 +35,7 @@ func setupIntegrationEnv(t *testing.T) (string, func()) {
 	logger := logging.NewNoopLogger()
 	monitor := monitoring.NewNoopMonitor("hook-service-test", logger)
 	tracer := tracing.NewNoopTracer()
-	publisher := kafka.NewNoopPublisher(tracer, monitor, logger)
+	publisher := permissions.NewNoopPublisher(tracer, monitor, logger)
 
 	dbClient, err := db.NewDBClient(db.Config{DSN: connStr, MaxConns: 5, MinConns: 1}, tracer, monitor, logger)
 	if err != nil {
@@ -62,7 +62,7 @@ func setupIntegrationEnv(t *testing.T) (string, func()) {
 		tenantValidator,
 		jwtVerifier,
 		publisher,
-		config.ModeStandalone,
+		config.PublishingModeNoop,
 		tracer,
 		monitor,
 		logger,

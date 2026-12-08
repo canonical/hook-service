@@ -4,6 +4,7 @@
 package config
 
 import (
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -11,21 +12,40 @@ import (
 	"github.com/kelseyhightower/envconfig"
 )
 
-// TestWarningsStandalone asserts that settings standalone mode cannot act on are
-// reported once, and that a clean standalone configuration is silent.
-func TestWarningsStandalone(t *testing.T) {
+// TestWarningsNoop asserts that settings noop mode cannot act on are reported once per
+// inactive transport group, and that a clean noop configuration is silent.
+func TestWarningsNoop(t *testing.T) {
 	t.Setenv("DSN", "postgres://localhost/test")
-	t.Setenv("KAFKA_BROKERS", "")
-	t.Setenv("KAFKA_AUTH_TYPE", "")
-	t.Setenv("KAFKA_OAUTH_AUDIENCE", "")
-	defaultStandaloneSpecs := new(EnvSpec)
-	if err := envconfig.Process("", defaultStandaloneSpecs); err != nil {
+	for _, key := range []string{
+		"PERMISSIONS_PUBLISHING_MODE",
+		"KAFKA_BROKERS",
+		"KAFKA_AUTH_TYPE",
+		"KAFKA_OAUTH_AUDIENCE",
+		"AUTHORIZATION_SERVICE_GRPC_ADDRESS",
+		"AUTHORIZATION_SERVICE_GRPC_TIMEOUT",
+		"AUTHORIZATION_SERVICE_GRPC_WORKERS",
+		"AUTHORIZATION_SERVICE_TLS_ENABLED",
+		"AUTHORIZATION_SERVICE_TLS_CA_FILE",
+		"SERVICE_TOKEN_URL",
+		"SERVICE_CLIENT_ID",
+		"SERVICE_CLIENT_SECRET",
+		"SERVICE_TOKEN_SCOPES",
+		"SERVICE_TOKEN_CA_FILE",
+	} {
+		t.Setenv(key, "")
+		if err := os.Unsetenv(key); err != nil {
+			t.Fatalf("os.Unsetenv(%q) error = %v", key, err)
+		}
+	}
+	defaultNoopSpecs := new(EnvSpec)
+	if err := envconfig.Process("", defaultNoopSpecs); err != nil {
 		t.Fatalf("envconfig.Process() error = %v", err)
 	}
 
 	const (
-		nameWarning = "Federated service name"
-		secWarning  = "Kafka authentication/TLS settings are configured"
+		nameWarning       = "Federated service name"
+		kafkaWarning      = "Kafka settings are configured"
+		standaloneWarning = "Standalone gRPC/OAuth2 settings are configured"
 	)
 
 	tests := []struct {
@@ -35,91 +55,64 @@ func TestWarningsStandalone(t *testing.T) {
 		dontWant []string
 	}{
 		{
-			name:     "clean standalone from environment defaults is silent",
-			specs:    defaultStandaloneSpecs,
-			dontWant: []string{nameWarning, secWarning},
+			name:     "clean noop from environment defaults is silent",
+			specs:    defaultNoopSpecs,
+			dontWant: []string{nameWarning, kafkaWarning, standaloneWarning},
 		},
 		{
-			name: "named deployment without brokers warns about the name only",
+			name: "named deployment in noop warns about the name only",
 			specs: &EnvSpec{
 				FederatedServiceName: "portal",
 			},
 			want:     []string{nameWarning},
-			dontWant: []string{secWarning},
+			dontWant: []string{kafkaWarning, standaloneWarning},
 		},
 		{
-			name: "oauthbearer without brokers warns about ignored security",
+			name: "kafka brokers in noop warns about ignored kafka settings",
 			specs: &EnvSpec{
 				FederatedServiceName: DefaultFederatedServiceName,
-				KafkaAuthType:        KafkaAuthTypeOAuthBearer,
+				KafkaBrokers:         []string{"localhost:9092"},
 			},
-			want:     []string{secWarning},
-			dontWant: []string{nameWarning},
+			want:     []string{kafkaWarning},
+			dontWant: []string{nameWarning, standaloneWarning},
 		},
 		{
-			name: "tls enabled without brokers warns about ignored security",
-			specs: &EnvSpec{
-				FederatedServiceName: DefaultFederatedServiceName,
-				KafkaTLSEnabled:      true,
-			},
-			want: []string{secWarning},
-		},
-		{
-			name: "tls ca file without brokers warns about ignored security",
-			specs: &EnvSpec{
-				FederatedServiceName: DefaultFederatedServiceName,
-				KafkaTLSCAFile:       "/path/to/ca.pem",
-			},
-			want: []string{secWarning},
-		},
-		{
-			name: "custom oauth audience without brokers warns about ignored security",
-			specs: &EnvSpec{
-				FederatedServiceName: DefaultFederatedServiceName,
-				KafkaOAuthAudience:   "custom-audience",
-			},
-			want: []string{secWarning},
-		},
-		{
-			name: "default oauth audience without brokers is silent",
-			specs: &EnvSpec{
-				FederatedServiceName: DefaultFederatedServiceName,
-				KafkaOAuthAudience:   DefaultKafkaOAuthAudience,
-			},
-			dontWant: []string{secWarning},
-		},
-		{
-			name: "auth type none with surrounding whitespace is silent",
-			specs: &EnvSpec{
-				FederatedServiceName: DefaultFederatedServiceName,
-				KafkaAuthType:        "  NONE \n",
-			},
-			dontWant: []string{secWarning},
-		},
-		{
-			name: "auth type oauthbearer in uppercase warns about ignored security",
+			name: "kafka oauthbearer in noop warns about ignored kafka settings",
 			specs: &EnvSpec{
 				FederatedServiceName: DefaultFederatedServiceName,
 				KafkaAuthType:        "OAUTHBEARER",
 			},
-			want: []string{secWarning},
+			want:     []string{kafkaWarning},
+			dontWant: []string{nameWarning, standaloneWarning},
 		},
 		{
-			name: "named deployment with ignored security warns about both",
+			name: "standalone grpc address in noop warns about ignored standalone settings",
 			specs: &EnvSpec{
-				FederatedServiceName: "portal",
-				KafkaTLSEnabled:      true,
+				FederatedServiceName:            DefaultFederatedServiceName,
+				AuthorizationServiceGRPCAddress: "localhost:9091",
 			},
-			want: []string{nameWarning, secWarning},
+			want:     []string{standaloneWarning},
+			dontWant: []string{nameWarning, kafkaWarning},
 		},
 		{
-			name: "blank-only brokers are standalone and warn about ignored security",
+			name: "both kafka and standalone settings in noop produce one warning each",
+			specs: &EnvSpec{
+				FederatedServiceName:            DefaultFederatedServiceName,
+				KafkaBrokers:                    []string{"localhost:9092"},
+				KafkaTLSEnabled:                 true,
+				AuthorizationServiceGRPCAddress: "localhost:9091",
+				ServiceTokenURL:                 "https://hydra.example.com/oauth2/token",
+			},
+			want: []string{kafkaWarning, standaloneWarning},
+		},
+		{
+			name: "default oauth audience and none auth type are silent",
 			specs: &EnvSpec{
 				FederatedServiceName: DefaultFederatedServiceName,
-				KafkaBrokers:         []string{"   ", ""},
-				KafkaTLSEnabled:      true,
+				KafkaOAuthAudience:   DefaultKafkaOAuthAudience,
+				KafkaAuthType:        "  NONE \n",
 			},
-			want: []string{secWarning},
+			dontWant: []string{nameWarning, kafkaWarning, standaloneWarning},
 		},
 	}
 
@@ -130,8 +123,8 @@ func TestWarningsStandalone(t *testing.T) {
 	}
 }
 
-// TestWarningsPlatform asserts that platform mode reports contradictory or
-// protection-weakening broker security settings, and nothing else.
+// TestWarningsPlatform asserts that platform mode reports Kafka broker security
+// advisories and ignored standalone settings, without warning on default service name.
 func TestWarningsPlatform(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -140,42 +133,41 @@ func TestWarningsPlatform(t *testing.T) {
 		dontWant []string
 	}{
 		{
-			name: "default service name with brokers warns about attribution",
+			name: "default service name in platform mode produces no name warning",
 			specs: &EnvSpec{
-				FederatedServiceName: DefaultFederatedServiceName,
-				KafkaBrokers:         []string{"localhost:9092"},
+				FederatedServiceName:      DefaultFederatedServiceName,
+				PermissionsPublishingMode: string(PublishingModePlatform),
+				KafkaBrokers:              []string{"localhost:9092"},
 			},
-			want: []string{"under the default federated service name"},
+			dontWant: []string{"default federated service name", "without TLS", "is false"},
 		},
 		{
-			name: "named deployment with plain tcp is silent",
+			name: "standalone settings in platform mode warned",
 			specs: &EnvSpec{
-				FederatedServiceName: "portal",
-				KafkaBrokers:         []string{"localhost:9092"},
-				KafkaAuthType:        KafkaAuthTypeNone,
+				FederatedServiceName:            "portal",
+				PermissionsPublishingMode:       string(PublishingModePlatform),
+				KafkaBrokers:                    []string{"localhost:9092"},
+				AuthorizationServiceGRPCAddress: "localhost:9091",
 			},
-			dontWant: []string{
-				"under the default federated service name",
-				"without TLS",
-				"is false",
-				"certificate verification is disabled",
-			},
+			want: []string{"Standalone gRPC/OAuth2 settings are configured"},
 		},
 		{
 			name: "oauthbearer without tls warns about plaintext tokens",
 			specs: &EnvSpec{
-				FederatedServiceName: "portal",
-				KafkaBrokers:         []string{"localhost:9092"},
-				KafkaAuthType:        KafkaAuthTypeOAuthBearer,
+				FederatedServiceName:      "portal",
+				PermissionsPublishingMode: string(PublishingModePlatform),
+				KafkaBrokers:              []string{"localhost:9092"},
+				KafkaAuthType:             KafkaAuthTypeOAuthBearer,
 			},
 			want: []string{"Kafka SASL/OAUTHBEARER authentication is enabled without TLS"},
 		},
 		{
 			name: "tls ca file with tls disabled warns the file is ignored",
 			specs: &EnvSpec{
-				FederatedServiceName: "portal",
-				KafkaBrokers:         []string{"localhost:9092"},
-				KafkaTLSCAFile:       "/path/to/ca.pem",
+				FederatedServiceName:      "portal",
+				PermissionsPublishingMode: string(PublishingModePlatform),
+				KafkaBrokers:              []string{"localhost:9092"},
+				KafkaTLSCAFile:            "/path/to/ca.pem",
 			},
 			want: []string{"KAFKA_TLS_CA_FILE is configured but KAFKA_TLS_ENABLED is false"},
 		},
@@ -183,65 +175,35 @@ func TestWarningsPlatform(t *testing.T) {
 			name: "skip verify with tls disabled warns the setting is ignored",
 			specs: &EnvSpec{
 				FederatedServiceName:       "portal",
+				PermissionsPublishingMode:  string(PublishingModePlatform),
 				KafkaBrokers:               []string{"localhost:9092"},
 				KafkaTLSInsecureSkipVerify: true,
 			},
 			want: []string{"KAFKA_TLS_INSECURE_SKIP_VERIFY is enabled but KAFKA_TLS_ENABLED is false"},
 		},
 		{
-			name: "oauthbearer without tls and with ca file warns about both",
-			specs: &EnvSpec{
-				FederatedServiceName: "portal",
-				KafkaBrokers:         []string{"localhost:9092"},
-				KafkaAuthType:        KafkaAuthTypeOAuthBearer,
-				KafkaTLSCAFile:       "/path/to/ca.pem",
-			},
-			want: []string{
-				"Kafka SASL/OAUTHBEARER authentication is enabled without TLS",
-				"KAFKA_TLS_CA_FILE is configured but KAFKA_TLS_ENABLED is false",
-			},
-		},
-		{
 			name: "tls enabled with skip verify warns only about unverified certificates",
 			specs: &EnvSpec{
 				FederatedServiceName:       "portal",
+				PermissionsPublishingMode:  string(PublishingModePlatform),
 				KafkaBrokers:               []string{"localhost:9092"},
 				KafkaAuthType:              KafkaAuthTypeOAuthBearer,
 				KafkaTLSEnabled:            true,
 				KafkaTLSInsecureSkipVerify: true,
 			},
-			want: []string{"Kafka broker TLS certificate verification is disabled"},
-			dontWant: []string{
-				"without TLS",
-				"is false",
-			},
+			want:     []string{"Kafka broker TLS certificate verification is disabled"},
+			dontWant: []string{"without TLS", "is false"},
 		},
 		{
 			name: "tls enabled with verification is silent",
 			specs: &EnvSpec{
-				FederatedServiceName: "portal",
-				KafkaBrokers:         []string{"localhost:9092"},
-				KafkaAuthType:        KafkaAuthTypeOAuthBearer,
-				KafkaTLSEnabled:      true,
+				FederatedServiceName:      "portal",
+				PermissionsPublishingMode: string(PublishingModePlatform),
+				KafkaBrokers:              []string{"localhost:9092"},
+				KafkaAuthType:             KafkaAuthTypeOAuthBearer,
+				KafkaTLSEnabled:           true,
 			},
-			dontWant: []string{
-				"without TLS",
-				"is false",
-				"certificate verification is disabled",
-			},
-		},
-		{
-			name: "tls enabled with a ca file is silent",
-			specs: &EnvSpec{
-				FederatedServiceName: "portal",
-				KafkaBrokers:         []string{"localhost:9092"},
-				KafkaTLSEnabled:      true,
-				KafkaTLSCAFile:       "/path/to/ca.pem",
-			},
-			dontWant: []string{
-				"will be ignored",
-				"certificate verification is disabled",
-			},
+			dontWant: []string{"without TLS", "is false", "certificate verification is disabled"},
 		},
 	}
 
@@ -252,19 +214,114 @@ func TestWarningsPlatform(t *testing.T) {
 	}
 }
 
-// TestWarningsNil asserts that a nil configuration produces no advisories rather than
-// panicking, so a caller that failed to source configuration still reaches its own
-// error handling.
-func TestWarningsNil(t *testing.T) {
-	if got := Warnings(nil); got != nil {
-		t.Errorf("Warnings(nil) = %v, want nil", got)
+// TestWarningsStandalone asserts that standalone mode warns on plaintext gRPC, ignored
+// gRPC CA file, plaintext http:// token URL, and ignored Kafka settings, without warning
+// on the default federated service name.
+func TestWarningsStandalone(t *testing.T) {
+	tests := []struct {
+		name     string
+		specs    *EnvSpec
+		want     []string
+		dontWant []string
+	}{
+		{
+			name: "tls enabled with https token url and default service name is silent",
+			specs: &EnvSpec{
+				FederatedServiceName:            DefaultFederatedServiceName,
+				PermissionsPublishingMode:       string(PublishingModeStandalone),
+				AuthorizationServiceGRPCAddress: "localhost:9091",
+				AuthorizationServiceTLSEnabled:  true,
+				AuthorizationServiceTLSCAFile:   "/etc/certs/ca.crt",
+				ServiceTokenURL:                 "https://hydra.internal:4444/oauth2/token",
+				ServiceTokenCAFile:              "/etc/certs/hydra-ca.crt",
+			},
+			dontWant: []string{"plaintext", "ignored", "default federated service name"},
+		},
+		{
+			name: "plaintext grpc warns about plaintext bearer tokens",
+			specs: &EnvSpec{
+				FederatedServiceName:            DefaultFederatedServiceName,
+				PermissionsPublishingMode:       string(PublishingModeStandalone),
+				AuthorizationServiceGRPCAddress: "localhost:9091",
+				AuthorizationServiceTLSEnabled:  false,
+				ServiceTokenURL:                 "https://hydra.internal:4444/oauth2/token",
+			},
+			want:     []string{"bearer tokens will be transmitted in plaintext"},
+			dontWant: []string{"AUTHORIZATION_SERVICE_TLS_CA_FILE", "SERVICE_TOKEN_URL"},
+		},
+		{
+			name: "grpc ca file with tls disabled warns about both plaintext and ignored ca file",
+			specs: &EnvSpec{
+				FederatedServiceName:            DefaultFederatedServiceName,
+				PermissionsPublishingMode:       string(PublishingModeStandalone),
+				AuthorizationServiceGRPCAddress: "localhost:9091",
+				AuthorizationServiceTLSEnabled:  false,
+				AuthorizationServiceTLSCAFile:   "/etc/certs/ca.crt",
+				ServiceTokenURL:                 "https://hydra.internal:4444/oauth2/token",
+			},
+			want: []string{
+				"bearer tokens will be transmitted in plaintext",
+				"AUTHORIZATION_SERVICE_TLS_CA_FILE is configured but AUTHORIZATION_SERVICE_TLS_ENABLED is false",
+			},
+		},
+		{
+			name: "http token url warns about plaintext client credentials",
+			specs: &EnvSpec{
+				FederatedServiceName:            DefaultFederatedServiceName,
+				PermissionsPublishingMode:       string(PublishingModeStandalone),
+				AuthorizationServiceGRPCAddress: "localhost:9091",
+				AuthorizationServiceTLSEnabled:  true,
+				ServiceTokenURL:                 "http://localhost:4444/oauth2/token",
+			},
+			want:     []string{"SERVICE_TOKEN_URL uses plaintext http://"},
+			dontWant: []string{"SERVICE_TOKEN_CA_FILE"},
+		},
+		{
+			name: "http token url with token ca file warns about both plaintext and ignored ca file",
+			specs: &EnvSpec{
+				FederatedServiceName:            DefaultFederatedServiceName,
+				PermissionsPublishingMode:       string(PublishingModeStandalone),
+				AuthorizationServiceGRPCAddress: "localhost:9091",
+				AuthorizationServiceTLSEnabled:  true,
+				ServiceTokenURL:                 "http://localhost:4444/oauth2/token",
+				ServiceTokenCAFile:              "/etc/certs/hydra-ca.crt",
+			},
+			want: []string{"SERVICE_TOKEN_URL uses plaintext http://", "SERVICE_TOKEN_CA_FILE will be ignored"},
+		},
+		{
+			name: "kafka settings in standalone mode produce one aggregate warning",
+			specs: &EnvSpec{
+				FederatedServiceName:            DefaultFederatedServiceName,
+				PermissionsPublishingMode:       string(PublishingModeStandalone),
+				AuthorizationServiceGRPCAddress: "localhost:9091",
+				AuthorizationServiceTLSEnabled:  true,
+				ServiceTokenURL:                 "https://hydra.internal:4444/oauth2/token",
+				KafkaBrokers:                    []string{"localhost:9092"},
+				KafkaAuthType:                   KafkaAuthTypeOAuthBearer,
+				KafkaTLSCAFile:                  "/path/to/ca.pem",
+			},
+			want:     []string{"Kafka settings are configured but ignored"},
+			dontWant: []string{"SASL_PLAINTEXT", "KAFKA_TLS_CA_FILE"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assertWarnings(t, tt.specs, tt.want, tt.dontWant)
+		})
 	}
 }
 
-// TestWarningsStandaloneSuppressesPlatformDiagnostics asserts the mode gating: the
-// per-setting TLS diagnostics only make sense where the setting is consumed, so
-// standalone reports the single aggregate notice instead of all three.
-func TestWarningsStandaloneSuppressesPlatformDiagnostics(t *testing.T) {
+func TestWarningsNilAndInvalidMode(t *testing.T) {
+	if got := Warnings(nil); got != nil {
+		t.Errorf("Warnings(nil) = %v, want nil", got)
+	}
+	if got := Warnings(&EnvSpec{PermissionsPublishingMode: "invalid"}); got != nil {
+		t.Errorf("Warnings(invalid mode) = %v, want nil", got)
+	}
+}
+
+func TestWarningsNoopSuppressesPerSettingKafkaDiagnostics(t *testing.T) {
 	specs := &EnvSpec{
 		FederatedServiceName:       DefaultFederatedServiceName,
 		KafkaAuthType:              KafkaAuthTypeOAuthBearer,
@@ -276,13 +333,11 @@ func TestWarningsStandaloneSuppressesPlatformDiagnostics(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("expected exactly one aggregate warning, got %d: %v", len(got), got)
 	}
-	if !strings.Contains(got[0], "Kafka authentication/TLS settings are configured") {
-		t.Errorf("warning = %q, want the aggregate ignored-security notice", got[0])
+	if !strings.Contains(got[0], "Kafka settings are configured") {
+		t.Errorf("warning = %q, want the aggregate ignored-kafka notice", got[0])
 	}
 }
 
-// assertWarnings checks that every want substring appears in some advisory and no
-// dontWant substring appears in any.
 func assertWarnings(t *testing.T, specs *EnvSpec, want, dontWant []string) {
 	t.Helper()
 

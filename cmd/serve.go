@@ -30,6 +30,7 @@ import (
 	"github.com/canonical/hook-service/internal/logging"
 	"github.com/canonical/hook-service/internal/monitoring/prometheus"
 	"github.com/canonical/hook-service/internal/openfga"
+	"github.com/canonical/hook-service/internal/permissions"
 	"github.com/canonical/hook-service/internal/pool"
 	"github.com/canonical/hook-service/internal/storage"
 	"github.com/canonical/hook-service/internal/tenants"
@@ -54,47 +55,77 @@ func init() {
 
 var errShutdownSignal = errors.New("shutdown signal received")
 
-// The monitor handed to the Kafka publisher must still expose SASL token metrics.
-// Asserting it in the composition root turns a removed metric method into a build
-// failure rather than silently degraded instrumentation.
-var _ sasl.TokenMetricsInterface = (*prometheus.Monitor)(nil)
+// The monitor handed to the permission publishers must expose SASL token and
+// permission event metrics. Asserting both in the composition root turns a removed
+// metric method into a build failure rather than silently degraded instrumentation.
+var (
+	_ sasl.TokenMetricsInterface = (*prometheus.Monitor)(nil)
+	_ permissions.EventRecorder  = (*prometheus.Monitor)(nil)
+)
 
-// kafkaConfig maps the environment schema onto the permission publisher's
-// configuration. The broker list and the deployment mode both come from
-// EnvSpec.KafkaBrokerList, so the mode reported to operators always matches the
-// publisher that gets built.
-func kafkaConfig(specs *config.EnvSpec) *kafka.Config {
-	return &kafka.Config{
-		Brokers:               specs.KafkaBrokerList(),
-		ServiceName:           specs.FederatedServiceName,
-		Topic:                 config.PermissionsTopic(specs.FederatedServiceName),
-		AuthType:              kafka.AuthType(config.NormalizeKafkaAuthType(specs.KafkaAuthType)),
-		OAuthTokenURL:         specs.KafkaOAuthTokenURL,
-		OAuthClientID:         specs.KafkaOAuthClientID,
-		OAuthClientSecret:     specs.KafkaOAuthClientSecret,
-		OAuthScopes:           specs.KafkaOAuthScopes,
-		OAuthAudience:         specs.KafkaOAuthAudience,
-		OAuthCAFile:           specs.KafkaOAuthCAFile,
-		TLSEnabled:            specs.KafkaTLSEnabled,
-		TLSCAFile:             specs.KafkaTLSCAFile,
-		TLSInsecureSkipVerify: specs.KafkaTLSInsecureSkipVerify,
+// permissionsConfig maps the environment schema onto the transport-agnostic permission
+// publisher's configuration.
+func permissionsConfig(specs *config.EnvSpec, mode config.PublishingMode) *permissions.Config {
+	cfg := &permissions.Config{
+		Mode:        mode,
+		ServiceName: specs.FederatedServiceName,
 	}
+
+	switch mode {
+	case config.PublishingModePlatform:
+		cfg.Kafka = &kafka.Config{
+			Brokers:               specs.KafkaBrokerList(),
+			ServiceName:           specs.FederatedServiceName,
+			Topic:                 config.PermissionsTopic(specs.FederatedServiceName),
+			AuthType:              kafka.AuthType(config.NormalizeKafkaAuthType(specs.KafkaAuthType)),
+			OAuthTokenURL:         specs.KafkaOAuthTokenURL,
+			OAuthClientID:         specs.KafkaOAuthClientID,
+			OAuthClientSecret:     specs.KafkaOAuthClientSecret,
+			OAuthScopes:           specs.KafkaOAuthScopes,
+			OAuthAudience:         specs.KafkaOAuthAudience,
+			OAuthCAFile:           specs.KafkaOAuthCAFile,
+			TLSEnabled:            specs.KafkaTLSEnabled,
+			TLSCAFile:             specs.KafkaTLSCAFile,
+			TLSInsecureSkipVerify: specs.KafkaTLSInsecureSkipVerify,
+		}
+	case config.PublishingModeStandalone:
+		cfg.Standalone = &permissions.StandaloneConfig{
+			Address:      strings.TrimSpace(specs.AuthorizationServiceGRPCAddress),
+			Timeout:      specs.AuthorizationServiceGRPCTimeout,
+			Workers:      specs.AuthorizationServiceGRPCWorkers,
+			TLSEnabled:   specs.AuthorizationServiceTLSEnabled,
+			TLSCAFile:    strings.TrimSpace(specs.AuthorizationServiceTLSCAFile),
+			TokenURL:     strings.TrimSpace(specs.ServiceTokenURL),
+			ClientID:     strings.TrimSpace(specs.ServiceClientID),
+			ClientSecret: specs.ServiceClientSecret,
+			Scopes:       config.ParseScopes(specs.ServiceTokenScopes),
+			TokenCAFile:  strings.TrimSpace(specs.ServiceTokenCAFile),
+		}
+	}
+
+	return cfg
 }
 
-// logDeploymentMode reports the active mode, and the publishing target when there is
-// one, so an operator can confirm from the startup log which behaviour was selected.
-func logDeploymentMode(mode config.DeploymentMode, kafkaCfg *kafka.Config, logger logging.LoggerInterface) {
-	if mode == config.ModePlatform {
+// logPublishingMode reports the active publishing mode and its target so an operator
+// can confirm from the startup log which behaviour was selected.
+func logPublishingMode(cfg *permissions.Config, logger logging.LoggerInterface) {
+	switch cfg.Mode {
+	case config.PublishingModePlatform:
 		logger.Infof(
 			"Running in %s mode: federated service %q, permission topic %q, brokers %v",
-			mode, kafkaCfg.ServiceName, kafkaCfg.Topic, kafkaCfg.Brokers,
+			cfg.Mode, cfg.Kafka.ServiceName, cfg.Kafka.Topic, cfg.Kafka.Brokers,
 		)
-		return
+	case config.PublishingModeStandalone:
+		logger.Infof(
+			"Running in %s mode: federated service %q, authorization-service %q, tls=%v, timeout=%s, workers=%d",
+			cfg.Mode, cfg.ServiceName, cfg.Standalone.Address, cfg.Standalone.TLSEnabled, cfg.Standalone.Timeout, cfg.Standalone.Workers,
+		)
+	default:
+		logger.Infof(
+			"Running in %s mode: permission event publishing is disabled",
+			cfg.Mode,
+		)
 	}
-	logger.Infof(
-		"Running in %s mode: permission event publishing is disabled (no brokers configured)",
-		mode,
-	)
 }
 
 func serve() error {
@@ -228,22 +259,30 @@ func serve() error {
 		jwtVerifier = authentication.NewNoopVerifier()
 	}
 
-	wpool := pool.NewWorkerPool(specs.HookMaxConcurrent, tracer, monitor, logger)
-	defer wpool.Stop()
+	publishingMode, err := specs.PublishingMode()
+	if err != nil {
+		return fmt.Errorf("failed to parse permissions publishing mode: %v", err)
+	}
+	permCfg := permissionsConfig(specs, publishingMode)
+	logPublishingMode(permCfg, logger)
 
-	kafkaCfg := kafkaConfig(specs)
-	deploymentMode := specs.DeploymentMode()
-	logDeploymentMode(deploymentMode, kafkaCfg, logger)
+	publisherCtx, publisherCancel := context.WithCancel(context.Background())
+	defer publisherCancel()
 
-	publisher, err := kafka.NewPublisher(kafkaCfg, tracer, monitor, logger)
+	publisher, err := permissions.NewPublisher(publisherCtx, permCfg, tracer, monitor, logger)
 	if err != nil {
 		return fmt.Errorf("failed to create permission publisher: %v", err)
 	}
 	defer func() {
 		if err := publisher.Close(); err != nil {
-			logger.Errorf("failed to close kafka publisher: %v", err)
+			logger.Errorf("failed to close permission publisher: %v", err)
 		}
 	}()
+
+	// Register worker pool defer after publisher so LIFO shutdown stops hook workers
+	// before draining and closing the permission publisher.
+	wpool := pool.NewWorkerPool(specs.HookMaxConcurrent, tracer, monitor, logger)
+	defer wpool.Stop()
 
 	router := web.NewRouter(
 		specs.ApiToken,
@@ -255,7 +294,7 @@ func serve() error {
 		tenantValidator,
 		jwtVerifier,
 		publisher,
-		deploymentMode,
+		publishingMode,
 		tracer,
 		monitor,
 		logger,

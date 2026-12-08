@@ -19,12 +19,12 @@ const okValue = "ok"
 
 type Status struct {
 	Status    string                `json:"status"`
-	Mode      config.DeploymentMode `json:"mode"`
+	Mode      config.PublishingMode `json:"mode"`
 	BuildInfo *BuildInfo            `json:"buildInfo"`
 }
 
 type API struct {
-	mode config.DeploymentMode
+	mode config.PublishingMode
 
 	tracer  tracing.TracingInterface
 	monitor monitoring.MonitorInterface
@@ -71,9 +71,10 @@ func (a *API) version(w http.ResponseWriter, r *http.Request) {
 
 }
 
-// NewAPI creates a status API reporting the given deployment mode. The mode is supplied
-// by the caller that wired the permission publisher, so it cannot drift from what is running.
-func NewAPI(mode config.DeploymentMode, tracer tracing.TracingInterface, monitor monitoring.MonitorInterface, logger logging.LoggerInterface) *API {
+// NewAPI creates a status API reporting the given permission publishing mode. The mode
+// is supplied by the caller that wired the permission publisher, so it cannot drift from
+// what is running.
+func NewAPI(mode config.PublishingMode, tracer tracing.TracingInterface, monitor monitoring.MonitorInterface, logger logging.LoggerInterface) *API {
 	a := new(API)
 
 	a.mode = mode

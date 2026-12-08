@@ -62,7 +62,7 @@ func setupIntegrationEnv(t *testing.T) (string, func()) {
 		tenantValidator,
 		jwtVerifier,
 		nil,
-		config.ModeStandalone,
+		config.PublishingModeNoop,
 		tracer,
 		monitor,
 		logger,

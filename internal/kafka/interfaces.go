@@ -6,17 +6,13 @@ package kafka
 import (
 	"context"
 
-	v1 "github.com/canonical/authorization-service/api/v1"
 	kafkago "github.com/segmentio/kafka-go"
+
+	"github.com/canonical/hook-service/internal/permissions/envelope"
 )
 
 // Operation represents a single permission update operation.
-type Operation struct {
-	Op       v1.PermissionOp
-	Subject  string
-	Relation string
-	Object   string
-}
+type Operation = envelope.Operation
 
 // KafkaWriterInterface defines the interface for low-level Kafka message writing.
 type KafkaWriterInterface interface {
