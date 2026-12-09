@@ -16,6 +16,8 @@ github.com/beorn7/perks v1.0.1 h1:VlbKKnNfV8bJzeqoa4cOKqO6bYr3WgKZxO8Z16+hsOM=
 github.com/beorn7/perks v1.0.1/go.mod h1:G2ZrVWU2WbWT9wwq4/hrbKbnv/1ERSJQ0ibhJ6rlkpw=
 github.com/canonical/authorization-service v1.0.1-0.20261110160538-e761187f9a61 h1:PSlzodtJZKnp4Rej+OBcL2F+LpVxIO4q69XPxyNYurE=
 github.com/canonical/authorization-service v1.0.1-0.20261110160538-e761187f9a61/go.mod h1:dOQCTKJJb7NN31EywyCOQVYYx2l6TYsHptMi/aFHhtU=
+github.com/canonical/authorization-service v1.0.1-0.20261202214144-8312fdd42af8 h1:1QvnfZHIGdbsX3ITmGU39/wnSY4viuSxC04l1/YheOY=
+github.com/canonical/authorization-service v1.0.1-0.20261202214144-8312fdd42af8/go.mod h1:lJPG6ppDzQllia/b5Cdt9QQNNJ4F9YfdY5nxzj6Mr6Y=
 github.com/canonical/identity-platform-api v0.0.0-20261118120358-db9a1a737e97 h1:DyXLM0/brb3wJfPLETdq7LiFqaZmuLxa973FRfEJgdM=
 github.com/canonical/identity-platform-api v0.0.0-20261118120358-db9a1a737e97/go.mod h1:xYUYXBF2qUwdvimZPIQzjE4ExVEpoYQCoFDWpR2RkRo=
 github.com/cenkalti/backoff/v4 v4.3.0 h1:MyRJ/UdXutAwSAT+s3wNd7MfTIcy71VQueUuFK343L8=
@@ -370,6 +372,8 @@ google.golang.org/genproto/googleapis/api v0.0.0-20261202194610-22e8acf14972 h1:
 google.golang.org/genproto/googleapis/api v0.0.0-20261202194610-22e8acf14972/go.mod h1:T2EZt+uhefg9Jhmovc6NLhtwf6cJnFAk1UDcWG5zS9k=
 google.golang.org/genproto/googleapis/rpc v0.0.0-20261202194610-22e8acf14972 h1:+HvG6t+1Owr+0YLuHo6vnpgP1MvAqlpovMQ2QIMKNsg=
 google.golang.org/genproto/googleapis/rpc v0.0.0-20261202194610-22e8acf14972/go.mod h1:OaIUM3+LpYcK2GXM4FTmhWoIq371Owdr+Cc7/BsYHHc=
+google.golang.org/genproto/googleapis/rpc v0.0.0-20261208174415-ec42e8b014cb h1:Pv75o/IxG1jCEKnH/tjhqX6zHQaPnAnhiYqDpHPdrcA=
+google.golang.org/genproto/googleapis/rpc v0.0.0-20261208174415-ec42e8b014cb/go.mod h1:OaIUM3+LpYcK2GXM4FTmhWoIq371Owdr+Cc7/BsYHHc=
 google.golang.org/grpc v1.85.0 h1:BPBCfuVRQ1qvBhKDOq9uvQllMvO59rKsYhXpp7Dd8vw=
 google.golang.org/grpc v1.85.0/go.mod h1:0rQrOD58yjal/0EaVbGBANindixsCZNQPDV3VKtaKuQ=
 google.golang.org/protobuf v1.36.12 h1:pJOKDDOyeXErUroCihFAd5LQuwXBSpVnKGrj5o/fwxc=
