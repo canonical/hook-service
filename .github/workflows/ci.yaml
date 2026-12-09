@@ -27,7 +27,7 @@ jobs:
       contents: read
     if: ${{ github.ref == 'refs/heads/main' }}
     needs: [ build, unit-test ]
-    uses: canonical/identity-team/.github/workflows/_rock-gh-publish.yaml@3bb917ddb9822cb50a4b51445881c347f9da9443 # v1.23.1
+    uses: canonical/identity-team/.github/workflows/_rock-gh-publish.yaml@4d022e894bfadee17a1ffe3baef6b9ca5cbb851b # v1.24.0
     with:
       rock: ${{ needs.build.outputs.rock }}
 
@@ -37,7 +37,7 @@ jobs:
       contents: read
     if: ${{ github.ref_type == 'tag' }}
     needs: [ build, unit-test ]
-    uses: canonical/identity-team/.github/workflows/_rock-gh-publish.yaml@3bb917ddb9822cb50a4b51445881c347f9da9443 # v1.23.1
+    uses: canonical/identity-team/.github/workflows/_rock-gh-publish.yaml@4d022e894bfadee17a1ffe3baef6b9ca5cbb851b # v1.24.0
     with:
       rock: ${{ needs.build.outputs.rock }}
       candidate: true
@@ -50,7 +50,7 @@ jobs:
       actions: read
     if: ${{ !cancelled() && (needs.gh-publish-branch.result == 'success' || needs.gh-publish-candidate.result == 'success') }}
     needs: [ gh-publish-branch, gh-publish-candidate ]
-    uses: canonical/identity-team/.github/workflows/_rock-scan.yaml@3bb917ddb9822cb50a4b51445881c347f9da9443 # v1.23.1
+    uses: canonical/identity-team/.github/workflows/_rock-scan.yaml@4d022e894bfadee17a1ffe3baef6b9ca5cbb851b # v1.24.0
     with:
       image: ${{ needs.gh-publish-candidate.outputs.image || needs.gh-publish-branch.outputs.image }}
       exit-code: '1'
@@ -64,7 +64,7 @@ jobs:
       contents: write
     if: ${{ !cancelled() && github.ref_type == 'tag' && needs.gh-publish-candidate.result == 'success' && needs.scan.result == 'success' }}
     needs: [ gh-publish-candidate, scan ]
-    uses: canonical/identity-team/.github/workflows/_rock-promote.yaml@3bb917ddb9822cb50a4b51445881c347f9da9443 # v1.23.1
+    uses: canonical/identity-team/.github/workflows/_rock-promote.yaml@4d022e894bfadee17a1ffe3baef6b9ca5cbb851b # v1.24.0
     with:
       candidate-image: ${{ needs.gh-publish-candidate.outputs.image }}
       release-tag: ${{ github.ref_name }}
