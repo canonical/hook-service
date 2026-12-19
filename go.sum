@@ -24,6 +24,8 @@ github.com/canonical/authorization-service v1.0.1-0.20261216163954-af8913194dcc 
 github.com/canonical/authorization-service v1.0.1-0.20261216163954-af8913194dcc/go.mod h1:ZetsfSo5s+UD7OhYqcyN1R2CCBuD7gQEkVS9NAU/yUM=
 github.com/canonical/authorization-service v1.0.1-0.20261218170621-8dd7cf535b22 h1:a5YJgLMkHMhUgMqa2NBCX48lCHiLWknp7np2k30YvGU=
 github.com/canonical/authorization-service v1.0.1-0.20261218170621-8dd7cf535b22/go.mod h1:2ryH8x6Nqm0MOKp12PmbbRiw5mwelyA2tHdTZVACR6g=
+github.com/canonical/authorization-service v1.0.1-0.20261219050415-7b499510c7b4 h1:3dnl2iAWBDdgPHJ/i9yY6gujRIo/vB8IJTr+J7sOmTA=
+github.com/canonical/authorization-service v1.0.1-0.20261219050415-7b499510c7b4/go.mod h1:2ryH8x6Nqm0MOKp12PmbbRiw5mwelyA2tHdTZVACR6g=
 github.com/canonical/identity-platform-api v0.0.0-20261118120358-db9a1a737e97 h1:DyXLM0/brb3wJfPLETdq7LiFqaZmuLxa973FRfEJgdM=
 github.com/canonical/identity-platform-api v0.0.0-20261118120358-db9a1a737e97/go.mod h1:xYUYXBF2qUwdvimZPIQzjE4ExVEpoYQCoFDWpR2RkRo=
 github.com/canonical/identity-platform-api v0.0.0-20261214145025-d5bec93aa1bf h1:NOLb3bJX0BWInpUwi0SrC0h9YrF7zknIx1EeD2zhRHk=

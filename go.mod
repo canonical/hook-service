@@ -4,7 +4,7 @@ go 1.26.1
 
 require (
 	github.com/Masterminds/squirrel v1.5.4
-	github.com/canonical/authorization-service v1.0.1-0.20261218170621-8dd7cf535b22
+	github.com/canonical/authorization-service v1.0.1-0.20261219050415-7b499510c7b4
 	github.com/canonical/identity-platform-api v0.0.0-20261214145025-d5bec93aa1bf
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/exaring/otelpgx v0.14.0
