@@ -7,7 +7,7 @@ on:
 jobs:
   build:
     name: Build rock
-    uses: canonical/oci-factory/.github/workflows/Build-Rock.yaml@9ff6182006578e56af74bc86b9eb3da99729e1d6 # main
+    uses: canonical/oci-factory/.github/workflows/Build-Rock.yaml@cb698100737167e8a01654fd47516085b1b72728 # main
     with:
       oci-archive-name: "hook-service"
       rock-repo: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name || github.repository }}
@@ -18,7 +18,7 @@ jobs:
       source-github-token: ${{ secrets.PAT_TOKEN }}
       host-github-token: ${{ secrets.PAT_TOKEN }}
   test:
-    uses: canonical/oci-factory/.github/workflows/Test-Rock.yaml@9ff6182006578e56af74bc86b9eb3da99729e1d6 # main
+    uses: canonical/oci-factory/.github/workflows/Test-Rock.yaml@cb698100737167e8a01654fd47516085b1b72728 # main
     name: Test rock
     needs: [build]
     with:
